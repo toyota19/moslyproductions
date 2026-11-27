@@ -37,3 +37,10 @@ export async function safeReadJson<T>(response: Response): Promise<JsonResponseR
     return { data: null, isHtml: false, isEmpty: false, status: response.status };
   }
 }
+
+const API_BASE = (import.meta.env.VITE_API_URL as string | undefined)?.replace(/\/+$/, '') || 'http://127.0.0.1:8000/api';
+
+export function apiUrl(path: string): string {
+  const cleanPath = path.startsWith('/') ? path : `/${path}`;
+  return `${API_BASE}${cleanPath}`;
+}

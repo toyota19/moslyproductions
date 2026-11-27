@@ -10,7 +10,7 @@ import { ActiveView, Navbar } from './components/Navbar';
 import { PurchaseView } from './components/PurchaseView';
 import { ScannerView } from './components/ScannerView';
 import { TicketZone } from './types';
-import { safeParseJson } from './utils/api';
+import { apiUrl, safeParseJson } from './utils/api';
 
 const SESSION_STORAGE_KEY = 'mosly_session_token';
 
@@ -61,25 +61,30 @@ export default function App() {
   const verifySession = useCallback(async (tokenOverride?: string | null) => {
     setIsCheckingAuth(true);
     const activeToken = tokenOverride !== undefined ? tokenOverride : authToken;
+
+    if (!activeToken) {
+      setIsAuthenticated(false);
+      setIsCheckingAuth(false);
+      return;
+    }
+
     try {
-      const response = await fetch('/api/auth/session', {
-        credentials: 'include',
-        headers: activeToken ? { Authorization: `Bearer ${activeToken}` } : undefined,
+      const response = await fetch(apiUrl('/admin/ordenes'), {
+        headers: {
+          Accept: 'application/json',
+          Authorization: `Bearer ${activeToken}`,
+        },
       });
       if (response.ok) {
-        const data = await safeParseJson<{ authenticated?: boolean }>(response);
-        const valid = Boolean(data?.authenticated);
-        setIsAuthenticated(valid);
-        if (!valid) {
-          setAuthToken(null);
-          try {
-            sessionStorage.removeItem(SESSION_STORAGE_KEY);
-          } catch {
-            // Ignore storage restrictions
-          }
-        }
+        setIsAuthenticated(true);
       } else {
         setIsAuthenticated(false);
+        setAuthToken(null);
+        try {
+          sessionStorage.removeItem(SESSION_STORAGE_KEY);
+        } catch {
+          // Ignore storage restrictions
+        }
       }
     } catch {
       setIsAuthenticated(false);
@@ -119,21 +124,28 @@ export default function App() {
   }, []);
 
   const handleScrollToSection = useCallback(
-    (sectionId: 'zonas' | 'pagos' | 'reserva') => {
+    (sectionId: 'inicio' | 'entradas' | 'pasarela' | 'confirmar-pago' | 'zonas' | 'pagos' | 'reserva') => {
+      const aliasMap: Record<string, string> = {
+        zonas: 'entradas',
+        pagos: 'pasarela',
+        reserva: 'confirmar-pago',
+      };
+      const elementId = aliasMap[sectionId] || sectionId;
+
       if (route.view !== 'purchase') {
         handleNavigate('purchase');
         window.setTimeout(() => {
-          document.getElementById(sectionId)?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+          document.getElementById(elementId)?.scrollIntoView({ behavior: 'smooth', block: 'start' });
         }, 120);
       } else {
-        document.getElementById(sectionId)?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+        document.getElementById(elementId)?.scrollIntoView({ behavior: 'smooth', block: 'start' });
       }
     },
     [route.view, handleNavigate],
   );
 
   const handleQuickReserve = useCallback(() => {
-    handleScrollToSection('reserva');
+    handleScrollToSection('entradas');
   }, [handleScrollToSection]);
 
   const handleAuthenticated = useCallback((token: string | null) => {
@@ -149,22 +161,29 @@ export default function App() {
   }, []);
 
   const handleLogout = useCallback(async () => {
-    try {
-      await fetch('/api/auth/logout', {
-        method: 'POST',
-        credentials: 'include',
-      });
-    } catch {
-      // Ignore network issues during logout
-    }
+    // Invalidar el token en el servidor antes de limpiar la sesión local
+    const currentToken = authToken;
     setAuthToken(null);
+    setIsAuthenticated(false);
     try {
       sessionStorage.removeItem(SESSION_STORAGE_KEY);
     } catch {
       // Ignore storage restrictions
     }
-    setIsAuthenticated(false);
-  }, []);
+    if (currentToken) {
+      try {
+        await fetch(apiUrl('/admin/logout'), {
+          method: 'POST',
+          headers: {
+            Accept: 'application/json',
+            Authorization: `Bearer ${currentToken}`,
+          },
+        });
+      } catch {
+        // Fallo silencioso: la sesión local ya fue limpiada
+      }
+    }
+  }, [authToken]);
 
   const activeNavView: ActiveView = route.view === 'pass' ? 'purchase' : route.view;
 
@@ -217,24 +236,31 @@ export default function App() {
           <div className="flex items-center gap-5">
             <button
               type="button"
-              onClick={() => handleScrollToSection('zonas')}
-              className="hover:text-zinc-300 transition-colors"
+              onClick={() => handleScrollToSection('inicio')}
+              className="hover:text-amber-400 transition-colors"
             >
-              Zonas
+              Inicio
             </button>
             <button
               type="button"
-              onClick={() => handleScrollToSection('pagos')}
-              className="hover:text-zinc-300 transition-colors"
+              onClick={() => handleScrollToSection('entradas')}
+              className="hover:text-amber-400 transition-colors"
             >
-              Métodos de pago
+              Zonas y Entradas
             </button>
             <button
               type="button"
-              onClick={() => handleScrollToSection('reserva')}
-              className="hover:text-zinc-300 transition-colors"
+              onClick={() => handleScrollToSection('pasarela')}
+              className="hover:text-amber-400 transition-colors"
             >
-              Comprar entrada
+              Cuentas de Pago
+            </button>
+            <button
+              type="button"
+              onClick={() => handleScrollToSection('confirmar-pago')}
+              className="hover:text-amber-400 transition-colors"
+            >
+              Reportar Pago
             </button>
           </div>
         </div>

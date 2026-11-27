@@ -22,7 +22,7 @@ import {
   TicketStatus,
   ZONE_PRICING,
 } from '../types';
-import { safeParseJson } from '../utils/api';
+import { apiUrl, safeParseJson } from '../utils/api';
 import { AuthGate } from './AuthGate';
 
 interface AdminViewProps {
@@ -98,17 +98,25 @@ export const AdminView: React.FC<AdminViewProps> = ({
     type: 'success' | 'warning' | 'error';
     text: string;
   } | null>(null);
-  const [receiptBlobUrl, setReceiptBlobUrl] = useState<string | null>(null);
-  const [isLoadingReceipt, setIsLoadingReceipt] = useState(false);
   const [zoomedReceiptUrl, setZoomedReceiptUrl] = useState<string | null>(null);
+  const [rejectModalOrder, setRejectModalOrder] = useState<TicketRecord | null>(null);
+  const [rejectReason, setRejectReason] = useState<string>('El comprobante adjunto no pudo ser verificado.');
 
   const fetchOrders = useCallback(async () => {
     setIsLoadingOrders(true);
     setOrdersError(null);
     try {
-      const response = await fetch('/api/admin/orders', {
-        credentials: 'include',
-        headers: authToken ? { Authorization: `Bearer ${authToken}` } : undefined,
+      const activeToken =
+        authToken ||
+        (typeof sessionStorage !== 'undefined'
+          ? sessionStorage.getItem('mosly_session_token')
+          : null);
+
+      const response = await fetch(apiUrl('/admin/ordenes'), {
+        headers: {
+          Accept: 'application/json',
+          ...(activeToken ? { Authorization: `Bearer ${activeToken}` } : {}),
+        },
       });
 
       if (response.status === 401) {
@@ -116,15 +124,92 @@ export const AdminView: React.FC<AdminViewProps> = ({
         return;
       }
 
-      const data = await safeParseJson<{
-        orders?: TicketRecord[];
+      const payload = await safeParseJson<{
+        data?: Array<Record<string, unknown>>;
+        message?: string;
         error?: string;
       }>(response);
-      if (!response.ok || !data) {
-        throw new Error(data?.error || 'No se pudieron cargar las solicitudes.');
+
+      if (!response.ok || !payload) {
+        throw new Error(
+          payload?.message || payload?.error || 'No se pudieron cargar las solicitudes.',
+        );
       }
 
-      const loadedOrders = data.orders ?? [];
+      const rawList = payload.data ?? [];
+      const loadedOrders: TicketRecord[] = rawList.map((row) => {
+        const estadoRaw = String(row.estado ?? 'pendiente');
+        const isUsed = estadoRaw === 'usada' || Boolean(row.todos_usados) || row.todos_usados === true;
+        const mappedStatus: TicketRecord['status'] =
+          isUsed
+            ? 'used'
+            : estadoRaw === 'aprobada'
+            ? 'approved'
+            : estadoRaw === 'rechazada'
+            ? 'rejected'
+            : 'pending';
+
+        const monedaRaw = String(row.moneda ?? 'USD').toUpperCase();
+        const currency: TicketRecord['currency'] =
+          monedaRaw === 'BS' || monedaRaw === 'VES' ? 'BS' : 'USD';
+
+        const metodoRaw = String(row.metodo_pago ?? '');
+        const paymentMethod: TicketRecord['payment_method'] =
+          metodoRaw === 'Pago Móvil'
+            ? 'pago_movil'
+            : metodoRaw === 'Transferencia'
+            ? currency === 'BS'
+              ? 'transferencia_bs'
+              : 'transferencia_usd'
+            : 'zelle';
+
+        const resumen = Array.isArray(row.resumen_entradas)
+          ? (row.resumen_entradas as Array<{ tipo_entrada?: string; cantidad?: number }>)
+          : [];
+        const totalCantidad =
+          resumen.reduce((acc, item) => acc + Number(item.cantidad ?? 1), 0) || 1;
+        const primerTipo = String(resumen[0]?.tipo_entrada ?? 'general').toLowerCase();
+        const zone: TicketRecord['zone'] = primerTipo.includes('vip')
+          ? 'vip'
+          : primerTipo.includes('mesa')
+          ? 'mesa_box_6'
+          : primerTipo.includes('box')
+          ? 'box_individual'
+          : 'general';
+
+        const usedAt = row.ultimo_uso_en ? String(row.ultimo_uso_en) : null;
+
+        const qrList = Array.isArray(row.entradas_qr)
+          ? (row.entradas_qr as Array<{ codigo_qr?: string }>)
+          : [];
+        const firstQrCode = qrList[0]?.codigo_qr ? String(qrList[0].codigo_qr) : null;
+        const qrDataUrl = firstQrCode
+          ? `https://api.qrserver.com/v1/create-qr-code/?size=240x240&data=${encodeURIComponent(firstQrCode)}`
+          : null;
+
+        return {
+          id: String(row.id ?? ''),
+          buyer_name: String(row.comprador_nombre ?? ''),
+          buyer_email: String(row.comprador_correo ?? ''),
+          buyer_cedula: row.comprador_cedula ? String(row.comprador_cedula) : undefined,
+          birth_date: row.fecha_nacimiento ? String(row.fecha_nacimiento) : undefined,
+          reference: row.referencia ? String(row.referencia) : undefined,
+          zone,
+          people_count: totalCantidad,
+          amount: Number(row.total_monto ?? 0),
+          currency,
+          payment_method: paymentMethod,
+          receipt_filename: row.comprobante_url ? String(row.comprobante_url) : null,
+          status: mappedStatus,
+          qr_token: firstQrCode,
+          qr_data_url: qrDataUrl,
+          email_status: row.correo_enviado_en ? 'sent' : 'not_sent',
+          created_at: String(row.created_at ?? ''),
+          approved_at: null,
+          used_at: usedAt,
+        };
+      });
+
       setOrders(loadedOrders);
       setSelectedId((prev) => {
         if (prev && loadedOrders.some((o) => o.id === prev)) return prev;
@@ -138,23 +223,22 @@ export const AdminView: React.FC<AdminViewProps> = ({
   }, [authToken, onLogout]);
 
   useEffect(() => {
-    if (isAuthenticated) {
+    if (isAuthenticated && !isCheckingAuth) {
       fetchOrders();
-    } else {
-      setOrders([]);
-      setSelectedId(null);
     }
-  }, [isAuthenticated, fetchOrders]);
+  }, [isAuthenticated, isCheckingAuth, fetchOrders]);
 
   const handleApprove = async (orderId: string) => {
     setActionLoadingId(orderId);
     setActionNotice(null);
 
     try {
-      const response = await fetch(`/api/admin/orders/${orderId}/approve`, {
+      const response = await fetch(apiUrl(`/admin/ordenes/${orderId}/aprobar`), {
         method: 'POST',
-        credentials: 'include',
-        headers: authToken ? { Authorization: `Bearer ${authToken}` } : undefined,
+        headers: {
+          Accept: 'application/json',
+          ...(authToken ? { Authorization: `Bearer ${authToken}` } : {}),
+        },
       });
 
       if (response.status === 401) {
@@ -162,25 +246,42 @@ export const AdminView: React.FC<AdminViewProps> = ({
         return;
       }
 
-      const data = await safeParseJson<{ order?: TicketRecord; error?: string }>(response);
-      if (!response.ok || !data?.order) {
-        throw new Error(data?.error || 'No se pudo aprobar la solicitud.');
+      const data = await safeParseJson<{
+        message?: string;
+        correo_enviado?: boolean;
+        entradas_qr?: Array<{ codigo_qr: string; tipo_entrada: string }>;
+      }>(response);
+
+      if (!response.ok || !data) {
+        throw new Error(data?.message || 'No se pudo aprobar la solicitud.');
       }
 
-      const updated = data.order;
-      setOrders((prev) => prev.map((item) => (item.id === updated.id ? updated : item)));
+      const targetOrder = orders.find((o) => o.id === orderId);
+      setOrders((prev) =>
+        prev.map((item) =>
+          item.id === orderId
+            ? {
+                ...item,
+                status: 'approved',
+                email_status: data.correo_enviado ? 'sent' : 'pending_retry',
+              }
+            : item,
+        ),
+      );
 
-      if (updated.email_status === 'sent') {
+      if (data.correo_enviado) {
         setActionNotice({
           type: 'success',
-          text: `Entrada aprobada y pase digital enviado a ${updated.buyer_email}.`,
+          text:
+            data.message ||
+            `Entrada aprobada y pase digital enviado a ${targetOrder?.buyer_email ?? 'el comprador'}.`,
         });
       } else {
         setActionNotice({
           type: 'warning',
-          text: updated.email_error
-            ? `Pago aprobado - Envío de correo pendiente (${updated.email_error})`
-            : 'Pago aprobado - Envío de correo pendiente. Puedes reintentar el envío desde el panel.',
+          text:
+            data.message ||
+            'Orden aprobada y QRs generados (envío de correo pendiente).',
         });
       }
     } catch (err) {
@@ -193,15 +294,27 @@ export const AdminView: React.FC<AdminViewProps> = ({
     }
   };
 
-  const handleReject = async (orderId: string) => {
+  const handleReject = async (orderId: string, customReason?: string) => {
     setActionLoadingId(orderId);
     setActionNotice(null);
 
+    const motivo = (customReason || rejectReason || 'El comprobante adjunto no pudo ser verificado.').trim();
+
     try {
-      const response = await fetch(`/api/admin/orders/${orderId}/reject`, {
+      const activeToken =
+        authToken ||
+        (typeof sessionStorage !== 'undefined'
+          ? sessionStorage.getItem('mosly_session_token')
+          : null);
+
+      const response = await fetch(apiUrl(`/admin/ordenes/${orderId}/rechazar`), {
         method: 'POST',
-        credentials: 'include',
-        headers: authToken ? { Authorization: `Bearer ${authToken}` } : undefined,
+        headers: {
+          'Content-Type': 'application/json',
+          Accept: 'application/json',
+          ...(activeToken ? { Authorization: `Bearer ${activeToken}` } : {}),
+        },
+        body: JSON.stringify({ motivo }),
       });
 
       if (response.status === 401) {
@@ -209,21 +322,77 @@ export const AdminView: React.FC<AdminViewProps> = ({
         return;
       }
 
-      const data = await safeParseJson<{ order?: TicketRecord; error?: string }>(response);
-      if (!response.ok || !data?.order) {
-        throw new Error(data?.error || 'No se pudo rechazar la solicitud.');
+      const data = await safeParseJson<{ message?: string; correo_enviado?: boolean }>(response);
+      if (!response.ok || !data) {
+        throw new Error(data?.message || 'No se pudo rechazar la solicitud.');
       }
 
-      const updated = data.order;
-      setOrders((prev) => prev.map((item) => (item.id === updated.id ? updated : item)));
+      setOrders((prev) =>
+        prev.map((item) => (item.id === orderId ? { ...item, status: 'rejected' } : item)),
+      );
+
+      setRejectModalOrder(null);
+
+      if (data.correo_enviado) {
+        setActionNotice({
+          type: 'success',
+          text: data.message || `Orden #${orderId} rechazada y correo enviado al cliente.`,
+        });
+      } else {
+        setActionNotice({
+          type: 'warning',
+          text: data.message || `Orden #${orderId} rechazada (sin envío de correo).`,
+        });
+      }
+    } catch (err) {
       setActionNotice({
-        type: 'success',
-        text: `Solicitud ${updated.id} marcada como rechazada.`,
+        type: 'error',
+        text: err instanceof Error ? err.message : 'No se pudo completar el rechazo.',
+      });
+    } finally {
+      setActionLoadingId(null);
+    }
+  };
+
+  const handleResendEmail = async (orderId: string) => {
+    setActionLoadingId(orderId);
+    setActionNotice(null);
+
+    try {
+      const response = await fetch(apiUrl(`/admin/ordenes/${orderId}/reenviar-correo`), {
+        method: 'POST',
+        headers: {
+          Accept: 'application/json',
+          ...(authToken ? { Authorization: `Bearer ${authToken}` } : {}),
+        },
+      });
+
+      if (response.status === 401) {
+        onLogout();
+        return;
+      }
+
+      const data = await safeParseJson<{ message?: string; correo_enviado?: boolean }>(response);
+      if (!response.ok || !data) {
+        throw new Error(data?.message || 'No se pudo reenviar el correo.');
+      }
+
+      setOrders((prev) =>
+        prev.map((item) =>
+          item.id === orderId
+            ? { ...item, email_status: data.correo_enviado ? 'sent' : 'pending_retry' }
+            : item,
+        ),
+      );
+
+      setActionNotice({
+        type: data.correo_enviado ? 'success' : 'warning',
+        text: data.message || 'Solicitud de reenvío procesada.',
       });
     } catch (err) {
       setActionNotice({
         type: 'error',
-        text: err instanceof Error ? err.message : 'Error al rechazar la solicitud.',
+        text: err instanceof Error ? err.message : 'No se pudo reenviar el correo.',
       });
     } finally {
       setActionLoadingId(null);
@@ -247,7 +416,9 @@ export const AdminView: React.FC<AdminViewProps> = ({
       return (
         order.id.toLowerCase().includes(q) ||
         order.buyer_name.toLowerCase().includes(q) ||
-        order.buyer_email.toLowerCase().includes(q)
+        order.buyer_email.toLowerCase().includes(q) ||
+        (order.buyer_cedula && order.buyer_cedula.toLowerCase().includes(q)) ||
+        (order.reference && order.reference.toLowerCase().includes(q))
       );
     });
   }, [orders, statusFilter, searchQuery]);
@@ -256,45 +427,6 @@ export const AdminView: React.FC<AdminViewProps> = ({
     () => orders.find((o) => o.id === selectedId) ?? filteredOrders[0] ?? null,
     [orders, filteredOrders, selectedId],
   );
-
-  useEffect(() => {
-    if (!isAuthenticated || !selectedOrder) {
-      setReceiptBlobUrl(null);
-      return;
-    }
-
-    let cancelled = false;
-    let createdUrl: string | null = null;
-    setIsLoadingReceipt(true);
-    setReceiptBlobUrl(null);
-
-    fetch(`/api/admin/orders/${selectedOrder.id}/receipt`, {
-      credentials: 'include',
-      headers: authToken ? { Authorization: `Bearer ${authToken}` } : undefined,
-    })
-      .then(async (res) => {
-        if (!res.ok) return null;
-        return res.blob();
-      })
-      .then((blob) => {
-        if (cancelled || !blob) return;
-        createdUrl = URL.createObjectURL(blob);
-        setReceiptBlobUrl(createdUrl);
-      })
-      .catch(() => {
-        if (!cancelled) setReceiptBlobUrl(null);
-      })
-      .finally(() => {
-        if (!cancelled) setIsLoadingReceipt(false);
-      });
-
-    return () => {
-      cancelled = true;
-      if (createdUrl) {
-        URL.revokeObjectURL(createdUrl);
-      }
-    };
-  }, [isAuthenticated, selectedOrder, authToken]);
 
   if (isCheckingAuth) {
     return (
@@ -571,6 +703,38 @@ export const AdminView: React.FC<AdminViewProps> = ({
                     {formatDateTime(selectedOrder.created_at)}
                   </dd>
                 </div>
+                {selectedOrder.used_at && (
+                  <div>
+                    <dt className="text-zinc-500">Ingreso en puerta</dt>
+                    <dd className="mt-0.5 tabular-nums text-sky-400 font-medium">
+                      {formatDateTime(selectedOrder.used_at)}
+                    </dd>
+                  </div>
+                )}
+                {selectedOrder.buyer_cedula && (
+                  <div>
+                    <dt className="text-zinc-500">Cédula / Identidad</dt>
+                    <dd className="mt-0.5 font-mono font-medium text-amber-300">
+                      {selectedOrder.buyer_cedula}
+                    </dd>
+                  </div>
+                )}
+                {selectedOrder.birth_date && (
+                  <div>
+                    <dt className="text-zinc-500">Fecha de Nacimiento</dt>
+                    <dd className="mt-0.5 tabular-nums text-zinc-300">
+                      {selectedOrder.birth_date}
+                    </dd>
+                  </div>
+                )}
+                {selectedOrder.reference && (
+                  <div>
+                    <dt className="text-zinc-500">Nº Referencia Pago</dt>
+                    <dd className="mt-0.5 font-mono font-medium text-amber-400">
+                      {selectedOrder.reference}
+                    </dd>
+                  </div>
+                )}
                 <div>
                   <dt className="text-zinc-500">Entrega por correo</dt>
                   <dd className="mt-0.5">
@@ -596,14 +760,14 @@ export const AdminView: React.FC<AdminViewProps> = ({
                 </div>
               </dl>
 
-              {/* Secure Receipt Preview */}
+              {/* Receipt Preview */}
               <div>
                 <div className="flex items-center justify-between text-xs">
                   <span className="font-medium text-zinc-300">Comprobante adjunto</span>
-                  {receiptBlobUrl && (
+                  {selectedOrder.receipt_filename && (
                     <button
                       type="button"
-                      onClick={() => setZoomedReceiptUrl(receiptBlobUrl)}
+                      onClick={() => setZoomedReceiptUrl(selectedOrder.receipt_filename)}
                       className="inline-flex items-center gap-1 text-amber-400 hover:text-amber-300"
                     >
                       <Expand className="h-3.5 w-3.5" />
@@ -611,18 +775,14 @@ export const AdminView: React.FC<AdminViewProps> = ({
                     </button>
                   )}
                 </div>
-                {isLoadingReceipt ? (
-                  <div className="mt-2 flex h-44 w-full items-center justify-center rounded-lg border border-white/10 bg-[#09090B]">
-                    <Loader2 className="h-5 w-5 animate-spin text-amber-400" />
-                  </div>
-                ) : receiptBlobUrl ? (
+                {selectedOrder.receipt_filename ? (
                   <button
                     type="button"
-                    onClick={() => setZoomedReceiptUrl(receiptBlobUrl)}
+                    onClick={() => setZoomedReceiptUrl(selectedOrder.receipt_filename)}
                     className="mt-2 block w-full overflow-hidden rounded-lg border border-white/10 bg-[#09090B]"
                   >
                     <img
-                      src={receiptBlobUrl}
+                      src={selectedOrder.receipt_filename}
                       alt={`Comprobante de ${selectedOrder.buyer_name}`}
                       className="max-h-64 w-full object-contain"
                     />
@@ -696,7 +856,10 @@ export const AdminView: React.FC<AdminViewProps> = ({
                   <button
                     type="button"
                     disabled={actionLoadingId === selectedOrder.id}
-                    onClick={() => handleReject(selectedOrder.id)}
+                    onClick={() => {
+                      setRejectReason('El comprobante adjunto no pudo ser verificado.');
+                      setRejectModalOrder(selectedOrder);
+                    }}
                     className="inline-flex items-center justify-center gap-2 rounded-lg border border-red-500/30 bg-red-500/10 px-4 py-2.5 text-sm font-medium text-red-300 transition-colors hover:bg-red-500/20 disabled:opacity-60"
                   >
                     <XCircle className="h-4 w-4" />
@@ -705,15 +868,15 @@ export const AdminView: React.FC<AdminViewProps> = ({
                 </div>
               )}
 
-              {selectedOrder.status === 'approved' && (
+              {(selectedOrder.status === 'approved' || selectedOrder.status === 'used') && (
                 <div className="border-t border-white/10 pt-5">
                   <button
                     type="button"
                     disabled={actionLoadingId === selectedOrder.id}
-                    onClick={() => handleApprove(selectedOrder.id)}
+                    onClick={() => handleResendEmail(selectedOrder.id)}
                     className="inline-flex w-full items-center justify-center gap-2 rounded-lg border border-white/15 bg-[#09090B] px-4 py-2.5 text-xs font-medium text-zinc-200 transition-colors hover:bg-zinc-800 disabled:opacity-60"
                   >
-                    {actionLoadingId === selectedOrder.id ? (
+                                        {actionLoadingId === selectedOrder.id ? (
                       <>
                         <Loader2 className="h-3.5 w-3.5 animate-spin" />
                         <span>Enviando...</span>
@@ -740,32 +903,133 @@ export const AdminView: React.FC<AdminViewProps> = ({
         </div>
       </div>
 
-      {/* Receipt Lightbox Modal */}
+      {/* Receipt Zoom Modal */}
       {zoomedReceiptUrl && (
         <div
           role="dialog"
           aria-modal="true"
-          aria-label="Comprobante ampliado"
           onClick={() => setZoomedReceiptUrl(null)}
-          className="fixed inset-0 z-50 flex items-center justify-center bg-black/85 p-4 backdrop-blur-sm"
+          className="fixed inset-0 z-50 flex items-center justify-center bg-black/80 p-4"
         >
           <div
             onClick={(e) => e.stopPropagation()}
-            className="relative max-h-[90vh] max-w-4xl overflow-hidden rounded-xl border border-white/15 bg-[#111114] p-2"
+            className="relative max-h-[90vh] max-w-4xl overflow-auto rounded-xl border border-white/15 bg-[#111114] p-4"
           >
             <button
               type="button"
               onClick={() => setZoomedReceiptUrl(null)}
-              aria-label="Cerrar vista ampliada"
-              className="absolute right-3 top-3 rounded-lg bg-black/70 p-2 text-zinc-200 hover:bg-black"
+              className="mb-3 inline-flex items-center gap-1.5 rounded-lg border border-white/15 bg-[#09090B] px-3 py-1.5 text-xs text-zinc-200 hover:bg-zinc-800"
             >
-              <X className="h-4 w-4" />
+              <X className="h-3.5 w-3.5" />
+              <span>Cerrar</span>
             </button>
             <img
               src={zoomedReceiptUrl}
-              alt="Comprobante de pago ampliado"
-              className="max-h-[84vh] w-auto object-contain rounded-lg"
+              alt="Comprobante ampliado"
+              className="max-h-[75vh] w-auto object-contain"
             />
+          </div>
+        </div>
+      )}
+
+      {/* Modal de Rechazo de Pago con Notificación */}
+      {rejectModalOrder && (
+        <div
+          role="dialog"
+          aria-modal="true"
+          className="fixed inset-0 z-50 flex items-center justify-center bg-black/80 p-4 backdrop-blur-sm"
+        >
+          <div
+            onClick={(e) => e.stopPropagation()}
+            className="w-full max-w-lg rounded-xl border border-white/15 bg-[#111114] p-6 shadow-2xl space-y-5"
+          >
+            <div className="flex items-start justify-between gap-3 border-b border-white/10 pb-4">
+              <div>
+                <h3 className="font-display text-lg font-bold text-red-400">
+                  Rechazar Orden #{rejectModalOrder.id}
+                </h3>
+                <p className="mt-0.5 text-xs text-zinc-400">
+                  Cliente: <strong className="text-zinc-200">{rejectModalOrder.buyer_name}</strong> ({rejectModalOrder.buyer_email})
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setRejectModalOrder(null)}
+                className="text-zinc-400 hover:text-zinc-100"
+              >
+                <X className="h-4 w-4" />
+              </button>
+            </div>
+
+            <div className="space-y-4">
+              <div>
+                <label htmlFor="reject-reason" className="block text-xs font-medium text-zinc-300 mb-1.5">
+                  Motivo del rechazo (se enviará por correo al cliente):
+                </label>
+                <textarea
+                  id="reject-reason"
+                  rows={3}
+                  value={rejectReason}
+                  onChange={(e) => setRejectReason(e.target.value)}
+                  placeholder="Escribe la razón detallada del rechazo..."
+                  className="w-full rounded-lg border border-white/15 bg-[#09090B] p-3 text-xs text-zinc-100 placeholder:text-zinc-600 focus:border-red-500 focus:outline-none focus:ring-1 focus:ring-red-500"
+                />
+              </div>
+
+              <div>
+                <span className="text-[11px] text-zinc-500 block mb-1.5">Plantillas de motivo rápido:</span>
+                <div className="flex flex-wrap gap-1.5">
+                  {[
+                    'El comprobante adjunto no pudo ser verificado.',
+                    'Comprobante ilegible, borroso o incompleto.',
+                    'El monto transferido no coincide con la tarifa del sector.',
+                    'Número de referencia no encontrado en la cuenta bancaria.',
+                    'Transferencia realizada a una cuenta no autorizada.',
+                  ].map((preset) => (
+                    <button
+                      key={preset}
+                      type="button"
+                      onClick={() => setRejectReason(preset)}
+                      className="rounded-md border border-white/10 bg-[#09090B] px-2.5 py-1 text-[11px] text-zinc-400 hover:border-amber-500/40 hover:text-zinc-200 text-left transition-colors"
+                    >
+                      {preset}
+                    </button>
+                  ))}
+                </div>
+              </div>
+
+              <div className="rounded-lg border border-red-500/20 bg-red-500/5 p-3 text-[11px] text-zinc-300">
+                Se enviará un correo automático formal a <strong className="text-zinc-100">{rejectModalOrder.buyer_email}</strong> informando que su pago fue rechazado y el motivo indicado para que pueda corregirlo o contactar a soporte.
+              </div>
+            </div>
+
+            <div className="flex items-center justify-end gap-3 border-t border-white/10 pt-4">
+              <button
+                type="button"
+                onClick={() => setRejectModalOrder(null)}
+                className="rounded-lg border border-white/15 px-4 py-2 text-xs font-medium text-zinc-300 hover:bg-zinc-800"
+              >
+                Cancelar
+              </button>
+              <button
+                type="button"
+                disabled={actionLoadingId === rejectModalOrder.id || !rejectReason.trim()}
+                onClick={() => handleReject(rejectModalOrder.id, rejectReason)}
+                className="inline-flex items-center gap-2 rounded-lg bg-red-600 px-4 py-2 text-xs font-semibold text-white hover:bg-red-500 disabled:opacity-50 transition-colors"
+              >
+                {actionLoadingId === rejectModalOrder.id ? (
+                  <>
+                    <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                    <span>Rechazando y enviando correo...</span>
+                  </>
+                ) : (
+                  <>
+                    <XCircle className="h-3.5 w-3.5" />
+                    <span>Confirmar Rechazo y Notificar</span>
+                  </>
+                )}
+              </button>
+            </div>
           </div>
         </div>
       )}

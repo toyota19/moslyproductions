@@ -19,9 +19,10 @@ import {
 import {
   ScannerRecentResponse,
   ScannerValidationResponse,
+  TicketZone,
   ZONE_PRICING,
 } from '../types';
-import { safeParseJson } from '../utils/api';
+import { apiUrl, safeParseJson } from '../utils/api';
 import { AuthGate } from './AuthGate';
 
 interface ScannerViewProps {
@@ -58,6 +59,14 @@ function formatTimeOnly(iso: string | null | undefined): string {
   } catch {
     return iso;
   }
+}
+
+function parseTicketZone(raw?: string): TicketZone {
+  const lower = String(raw ?? 'general').toLowerCase();
+  if (lower.includes('vip')) return 'vip';
+  if (lower.includes('mesa')) return 'mesa_box_6';
+  if (lower.includes('box')) return 'box_individual';
+  return 'general';
 }
 
 function playFeedbackFeedback(kind: 'success' | 'error', soundEnabled: boolean): void {
@@ -131,36 +140,140 @@ export const ScannerView: React.FC<ScannerViewProps> = ({
   const [soundEnabled, setSoundEnabled] = useState(true);
   const [lastResult, setLastResult] = useState<ScannerValidationResponse | null>(null);
   const [recentData, setRecentData] = useState<ScannerRecentResponse | null>(null);
+  const [isRefreshingRecent, setIsRefreshingRecent] = useState(false);
 
   const fetchRecent = useCallback(async () => {
-    if (!isAuthenticated) return;
+    const activeToken =
+      authToken ||
+      (typeof sessionStorage !== 'undefined'
+        ? sessionStorage.getItem('mosly_session_token')
+        : null);
+
+    if (!activeToken) return;
+    setIsRefreshingRecent(true);
     try {
-      const response = await fetch('/api/scanner/recent', {
-        credentials: 'include',
-        headers: authToken ? { Authorization: `Bearer ${authToken}` } : undefined,
+      const response = await fetch(apiUrl('/admin/ordenes'), {
+        headers: {
+          Accept: 'application/json',
+          Authorization: `Bearer ${activeToken}`,
+        },
       });
+
       if (response.status === 401) {
         onLogout();
         return;
       }
-      if (response.ok) {
-        const data = await safeParseJson<ScannerRecentResponse>(response);
-        if (data) {
-          setRecentData(data);
-        }
+
+      const payload = await safeParseJson<{
+        data?: Array<Record<string, unknown>>;
+        message?: string;
+      }>(response);
+
+      if (!response.ok || !payload || !Array.isArray(payload.data)) {
+        return;
       }
+
+      const orders = payload.data;
+      let usedCount = 0;
+      let approvedTotalCount = 0;
+      let vipUsedCount = 0;
+      let generalUsedCount = 0;
+      let boxIndividualUsedCount = 0;
+      let mesaBoxUsedCount = 0;
+
+      orders.forEach((o) => {
+        const totalQrs = Number(o.total_qrs ?? 0);
+        const qrsUsados = Number(o.qrs_usados ?? 0);
+        const estado = String(o.estado ?? '');
+
+        const resumen = Array.isArray(o.resumen_entradas)
+          ? (o.resumen_entradas as Array<{ tipo_entrada?: string; cantidad?: number }>)
+          : [];
+        const totalPersonas =
+          resumen.reduce((acc, item) => acc + Number(item.cantidad ?? 1), 0) || 1;
+        const capacity = totalQrs > 0 ? totalQrs : totalPersonas;
+
+        if (estado === 'aprobada' || estado === 'usada' || totalQrs > 0) {
+          approvedTotalCount += capacity;
+        }
+
+        const effectiveUsed =
+          qrsUsados > 0
+            ? qrsUsados
+            : estado === 'usada' || Boolean(o.todos_usados)
+            ? capacity
+            : 0;
+
+        if (effectiveUsed > 0) {
+          usedCount += effectiveUsed;
+          const zone = parseTicketZone(resumen[0]?.tipo_entrada);
+
+          if (zone === 'vip') vipUsedCount += effectiveUsed;
+          else if (zone === 'mesa_box_6') mesaBoxUsedCount += effectiveUsed;
+          else if (zone === 'box_individual') boxIndividualUsedCount += effectiveUsed;
+          else generalUsedCount += effectiveUsed;
+        }
+      });
+
+      const recentList = orders
+        .filter(
+          (o) =>
+            (Number(o.qrs_usados ?? 0) > 0 ||
+              String(o.estado ?? '') === 'usada' ||
+              Boolean(o.todos_usados)) &&
+            Boolean(o.ultimo_uso_en),
+        )
+        .sort(
+          (a, b) =>
+            new Date(String(b.ultimo_uso_en)).getTime() -
+            new Date(String(a.ultimo_uso_en)).getTime(),
+        )
+        .slice(0, 10)
+        .map((o) => {
+          const resumen = Array.isArray(o.resumen_entradas)
+            ? (o.resumen_entradas as Array<{ tipo_entrada?: string; cantidad?: number }>)
+            : [];
+          const zone = parseTicketZone(resumen[0]?.tipo_entrada);
+          const usedForOrder =
+            Number(o.qrs_usados ?? 0) > 0
+              ? Number(o.qrs_usados)
+              : Number(o.total_qrs ?? 1);
+
+          return {
+            id: String(o.id),
+            buyer_name: String(o.comprador_nombre ?? 'Asistente'),
+            zone,
+            people_count: usedForOrder,
+            used_at: String(o.ultimo_uso_en),
+          };
+        });
+
+      setRecentData({
+        stats: {
+          usedCount,
+          approvedTotalCount,
+          peopleEnteredCount: usedCount,
+          vipUsedCount,
+          generalUsedCount,
+          boxIndividualUsedCount,
+          mesaBoxUsedCount,
+        },
+        recent: recentList,
+      });
     } catch {
-      // Ignore silent refresh failures
+      // Ignorar errores temporales
+    } finally {
+      setIsRefreshingRecent(false);
     }
-  }, [authToken, isAuthenticated, onLogout]);
+  }, [authToken, onLogout]);
 
   useEffect(() => {
-    if (isAuthenticated) {
+    if (isAuthenticated && !isCheckingAuth) {
       fetchRecent();
-    } else {
+    } else if (!isAuthenticated && !isCheckingAuth) {
       setRecentData(null);
     }
-  }, [isAuthenticated, fetchRecent]);
+  }, [isAuthenticated, isCheckingAuth, fetchRecent]);
 
   const validateToken = useCallback(
     async (rawToken: string) => {
@@ -171,14 +284,20 @@ export const ScannerView: React.FC<ScannerViewProps> = ({
       setIsValidating(true);
 
       try {
-        const response = await fetch('/api/scanner/validate', {
+        const activeToken =
+          authToken ||
+          (typeof sessionStorage !== 'undefined'
+            ? sessionStorage.getItem('mosly_session_token')
+            : null);
+
+        const response = await fetch(apiUrl('/admin/qr/validar'), {
           method: 'POST',
-          credentials: 'include',
           headers: {
             'Content-Type': 'application/json',
-            ...(authToken ? { Authorization: `Bearer ${authToken}` } : {}),
+            Accept: 'application/json',
+            ...(activeToken ? { Authorization: `Bearer ${activeToken}` } : {}),
           },
-          body: JSON.stringify({ token: clean }),
+          body: JSON.stringify({ codigo_qr: clean }),
         });
 
         if (response.status === 401) {
@@ -186,13 +305,92 @@ export const ScannerView: React.FC<ScannerViewProps> = ({
           return;
         }
 
-        const payload = await safeParseJson<ScannerValidationResponse>(response);
-        if (!payload) {
-          throw new Error('Empty response');
+        const payload = await safeParseJson<{
+          message?: string;
+          asistente?: string;
+          comprador_nombre?: string;
+          comprador_cedula?: string;
+          fecha_nacimiento?: string;
+          edad_calculada?: number | null;
+          tipo_entrada?: string;
+          usado_en?: string;
+        }>(response);
+
+        const isAllowed = response.status === 200;
+        const scanZone = parseTicketZone(payload?.tipo_entrada);
+        const buyerName = payload?.comprador_nombre || payload?.asistente || 'Asistente';
+
+        if (isAllowed) {
+          setRecentData((prev) => {
+            const currentStats = prev?.stats ?? {
+              usedCount: 0,
+              approvedTotalCount: 0,
+              peopleEnteredCount: 0,
+              vipUsedCount: 0,
+              generalUsedCount: 0,
+              boxIndividualUsedCount: 0,
+              mesaBoxUsedCount: 0,
+            };
+
+            const newStats = {
+              ...currentStats,
+              usedCount: currentStats.usedCount + 1,
+              peopleEnteredCount: currentStats.peopleEnteredCount + 1,
+              vipUsedCount: scanZone === 'vip' ? currentStats.vipUsedCount + 1 : currentStats.vipUsedCount,
+              generalUsedCount: scanZone === 'general' ? currentStats.generalUsedCount + 1 : currentStats.generalUsedCount,
+              boxIndividualUsedCount: scanZone === 'box_individual' ? currentStats.boxIndividualUsedCount + 1 : currentStats.boxIndividualUsedCount,
+              mesaBoxUsedCount: scanZone === 'mesa_box_6' ? currentStats.mesaBoxUsedCount + 1 : currentStats.mesaBoxUsedCount,
+            };
+
+            const newEntry = {
+              id: clean,
+              buyer_name: buyerName,
+              zone: scanZone,
+              people_count: 1,
+              used_at: payload?.usado_en || new Date().toISOString(),
+            };
+
+            const existingRecent = prev?.recent ?? [];
+            return {
+              stats: newStats,
+              recent: [newEntry, ...existingRecent.filter((r) => r.id !== clean)].slice(0, 10),
+            };
+          });
         }
-        setLastResult(payload);
-        playFeedbackFeedback(payload.valid ? 'success' : 'error', soundEnabled);
-        fetchRecent();
+
+        const reason: ScannerValidationResponse['reason'] = isAllowed
+          ? undefined
+          : response.status === 409
+          ? 'already_used'
+          : 'not_found';
+
+        const mappedResult: ScannerValidationResponse = {
+          valid: isAllowed,
+          reason,
+          message:
+            payload?.message ||
+            (isAllowed ? 'Acceso Permitido' : 'Código QR inválido o no aprobado'),
+          ticket: (payload?.asistente || payload?.comprador_nombre)
+            ? {
+                id: clean,
+                buyer_name: buyerName,
+                buyer_cedula: payload?.comprador_cedula,
+                buyer_age: payload?.edad_calculada,
+                birth_date: payload?.fecha_nacimiento,
+                zone: scanZone,
+                people_count: 1,
+                amount: 0,
+                currency: 'USD',
+                payment_method: 'zelle',
+                status: isAllowed ? 'used' : 'approved',
+                approved_at: null,
+                used_at: payload?.usado_en ?? null,
+              }
+            : undefined,
+        };
+
+        setLastResult(mappedResult);
+        playFeedbackFeedback(isAllowed ? 'success' : 'error', soundEnabled);
       } catch {
         setLastResult({
           valid: false,
@@ -205,9 +403,8 @@ export const ScannerView: React.FC<ScannerViewProps> = ({
         setIsValidating(false);
       }
     },
-    [authToken, fetchRecent, onLogout, soundEnabled],
+    [authToken, onLogout, soundEnabled],
   );
-
   const stopCamera = useCallback(() => {
     if (rafRef.current !== null) {
       cancelAnimationFrame(rafRef.current);
@@ -417,9 +614,10 @@ export const ScannerView: React.FC<ScannerViewProps> = ({
           <button
             type="button"
             onClick={fetchRecent}
-            className="inline-flex items-center gap-1.5 rounded-lg border border-white/15 bg-[#111114] px-3 py-2 text-xs font-medium text-zinc-200 hover:bg-zinc-800"
+            disabled={isRefreshingRecent}
+            className="inline-flex items-center gap-1.5 rounded-lg border border-white/15 bg-[#111114] px-3 py-2 text-xs font-medium text-zinc-200 hover:bg-zinc-800 disabled:opacity-60"
           >
-            <RefreshCw className="h-3.5 w-3.5" />
+            <RefreshCw className={`h-3.5 w-3.5 ${isRefreshingRecent ? 'animate-spin' : ''}`} />
             <span className="hidden sm:inline">Actualizar</span>
           </button>
 
@@ -705,6 +903,40 @@ export const ScannerView: React.FC<ScannerViewProps> = ({
 
             {lastResult.ticket && (
               <div className="mt-7 grid w-full grid-cols-2 gap-3 rounded-2xl border border-white/20 bg-black/30 p-5 text-left">
+                {/* Verificación de Cédula y Mayoría de Edad (Seguridad en Puerta) */}
+                {(lastResult.ticket.buyer_cedula || (lastResult.ticket.buyer_age !== undefined && lastResult.ticket.buyer_age !== null)) && (
+                  <div className="col-span-2 rounded-xl bg-amber-500/15 border border-amber-500/40 p-4 mb-1">
+                    <div className="flex items-center justify-between text-[11px] font-bold uppercase tracking-wider text-amber-300">
+                      <span>Verificación de Identidad</span>
+                      <span className="rounded bg-amber-400 px-2 py-0.5 text-[10px] font-extrabold uppercase text-zinc-950">
+                        Exclusivo +18
+                      </span>
+                    </div>
+
+                    <div className="mt-2.5 flex flex-col sm:flex-row sm:items-baseline sm:justify-between gap-2 border-b border-amber-500/20 pb-3">
+                      <div>
+                        <div className="text-[11px] text-zinc-300 uppercase tracking-wider">Cédula del Titular</div>
+                        <div className="font-mono text-xl sm:text-2xl font-bold text-white tracking-wider">
+                          {lastResult.ticket.buyer_cedula || 'No registrada'}
+                        </div>
+                      </div>
+
+                      {lastResult.ticket.buyer_age !== undefined && lastResult.ticket.buyer_age !== null && (
+                        <div className="sm:text-right">
+                          <div className="text-[11px] text-zinc-300 uppercase tracking-wider">Edad Calculada</div>
+                          <div className="font-display text-xl sm:text-2xl font-bold text-amber-300">
+                            {lastResult.ticket.buyer_age} años
+                          </div>
+                        </div>
+                      )}
+                    </div>
+
+                    <div className="mt-2 text-xs font-semibold text-amber-200 flex items-center gap-1.5">
+                      <span>⚠️ Verificar cédula física original laminada</span>
+                    </div>
+                  </div>
+                )}
+
                 <div>
                   <div className="text-[11px] uppercase tracking-wider text-white/60">Zona</div>
                   <div className="mt-1 font-display text-xl sm:text-2xl font-bold text-white">

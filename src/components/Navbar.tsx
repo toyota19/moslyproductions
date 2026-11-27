@@ -6,7 +6,7 @@ export type ActiveView = 'purchase' | 'admin' | 'scanner';
 interface NavbarProps {
   activeView: ActiveView;
   onNavigate: (view: ActiveView) => void;
-  onScrollToSection: (sectionId: 'zonas' | 'pagos' | 'reserva') => void;
+  onScrollToSection: (sectionId: 'inicio' | 'entradas' | 'pasarela' | 'confirmar-pago' | 'zonas' | 'pagos' | 'reserva') => void;
   onQuickReserve: () => void;
 }
 
@@ -90,24 +90,31 @@ export const Navbar: React.FC<NavbarProps> = ({
           >
             <button
               type="button"
-              onClick={() => onScrollToSection('zonas')}
-              className="py-2 text-xs sm:text-sm font-medium text-zinc-300 hover:text-zinc-50 whitespace-nowrap shrink-0 transition-colors"
+              onClick={() => onScrollToSection('inicio')}
+              className="py-2 text-xs sm:text-sm font-medium text-zinc-300 hover:text-amber-400 whitespace-nowrap shrink-0 transition-colors"
             >
-              Zonas
+              Inicio
             </button>
             <button
               type="button"
-              onClick={() => onScrollToSection('pagos')}
-              className="py-2 text-xs sm:text-sm font-medium text-zinc-300 hover:text-zinc-50 whitespace-nowrap shrink-0 transition-colors"
+              onClick={() => onScrollToSection('entradas')}
+              className="py-2 text-xs sm:text-sm font-medium text-zinc-300 hover:text-amber-400 whitespace-nowrap shrink-0 transition-colors"
             >
-              Métodos de Pago
+              Entradas & Zonas
             </button>
             <button
               type="button"
-              onClick={() => onScrollToSection('reserva')}
-              className="py-2 text-xs sm:text-sm font-medium text-zinc-300 hover:text-zinc-50 whitespace-nowrap shrink-0 transition-colors"
+              onClick={() => onScrollToSection('pasarela')}
+              className="py-2 text-xs sm:text-sm font-medium text-zinc-300 hover:text-amber-400 whitespace-nowrap shrink-0 transition-colors"
             >
-              Subir Comprobante
+              Cuentas de Pago
+            </button>
+            <button
+              type="button"
+              onClick={() => onScrollToSection('confirmar-pago')}
+              className="py-2 text-xs sm:text-sm font-medium text-zinc-300 hover:text-amber-400 whitespace-nowrap shrink-0 transition-colors"
+            >
+              Reportar Pago
             </button>
           </nav>
         )}

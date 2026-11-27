@@ -1,6 +1,6 @@
 import React, { useState } from 'react';
 import { KeyRound, Loader2 } from 'lucide-react';
-import { safeReadJson } from '../utils/api';
+import { apiUrl, safeReadJson } from '../utils/api';
 
 interface AuthGateProps {
   title: string;
@@ -9,6 +9,7 @@ interface AuthGateProps {
 }
 
 export const AuthGate: React.FC<AuthGateProps> = ({ title, subtitle, onAuthenticated }) => {
+  const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const [isSubmitting, setIsSubmitting] = useState(false);
@@ -19,17 +20,20 @@ export const AuthGate: React.FC<AuthGateProps> = ({ title, subtitle, onAuthentic
     setIsSubmitting(true);
 
     try {
-      const response = await fetch('/api/auth/login', {
+      const response = await fetch(apiUrl('/login'), {
         method: 'POST',
-        credentials: 'include',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ password }),
+        headers: {
+          'Content-Type': 'application/json',
+          Accept: 'application/json',
+        },
+        body: JSON.stringify({ email: email.trim(), password }),
       });
 
       const result = await safeReadJson<{
-        authenticated?: boolean;
         token?: string;
+        message?: string;
         error?: string;
+        usuario?: { nombre?: string; rol?: string };
       }>(response);
 
       if (!result.data) {
@@ -38,17 +42,15 @@ export const AuthGate: React.FC<AuthGateProps> = ({ title, subtitle, onAuthentic
           : result.isEmpty
           ? `HTTP ${result.status} (respuesta vacía)`
           : `HTTP ${result.status}`;
-        throw new Error(
-          `Las rutas /api no están activas en este despliegue (${detail}). En Cloudflare debes publicar como Cloudflare Pages con la carpeta "functions/" en la raíz (vía Git o "wrangler pages deploy dist"), no subir solo "dist/".`,
-        );
+        throw new Error(`No se recibió respuesta JSON válida desde la API (${detail}).`);
       }
 
-      if (!response.ok || !result.data.authenticated) {
-        throw new Error(result.data.error || 'No se pudo verificar el acceso.');
+      if (!response.ok || !result.data.token) {
+        throw new Error(result.data.message || result.data.error || 'Credenciales inválidas.');
       }
 
       setPassword('');
-      onAuthenticated(result.data.token || null);
+      onAuthenticated(result.data.token);
     } catch (err) {
       setErrorMsg(err instanceof Error ? err.message : 'Error de autenticación.');
     } finally {
@@ -68,6 +70,23 @@ export const AuthGate: React.FC<AuthGateProps> = ({ title, subtitle, onAuthentic
 
         <form onSubmit={handleSubmit} className="mt-6 space-y-4">
           <div>
+            <label htmlFor="staff-email" className="block text-xs font-medium text-zinc-300">
+              Correo electrónico
+            </label>
+            <input
+              id="staff-email"
+              type="email"
+              required
+              autoFocus
+              autoComplete="email"
+              value={email}
+              onChange={(e) => setEmail(e.target.value)}
+              placeholder="admin@moslyproductions.com"
+              className="mt-1.5 w-full rounded-lg border border-white/15 bg-[#09090B] px-3.5 py-2.5 text-sm text-zinc-100 placeholder:text-zinc-600 focus:border-amber-500 focus:outline-none focus:ring-1 focus:ring-amber-500"
+            />
+          </div>
+
+          <div>
             <label htmlFor="staff-password" className="block text-xs font-medium text-zinc-300">
               Clave de acceso
             </label>
@@ -75,7 +94,6 @@ export const AuthGate: React.FC<AuthGateProps> = ({ title, subtitle, onAuthentic
               id="staff-password"
               type="password"
               required
-              autoFocus
               autoComplete="current-password"
               value={password}
               onChange={(e) => setPassword(e.target.value)}

@@ -20,6 +20,10 @@ export interface TicketRecord {
   id: string;
   buyer_name: string;
   buyer_email: string;
+  buyer_cedula?: string;
+  birth_date?: string;
+  reference?: string;
+  receipt_hash?: string;
   zone: TicketZone;
   people_count: number;
   amount: number;
@@ -68,6 +72,9 @@ export interface ScannerValidationResponse {
   ticket?: {
     id: string;
     buyer_name: string;
+    buyer_cedula?: string;
+    buyer_age?: number | null;
+    birth_date?: string | null;
     zone: TicketZone;
     people_count: number;
     amount: number;
