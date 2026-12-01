@@ -110,6 +110,34 @@ export default function App() {
     };
   }, []);
 
+  useEffect(() => {
+    // Bloquear menú contextual (clic derecho) y atajos de inspección / ver código fuente
+    const handleContextMenu = (e: MouseEvent) => {
+      e.preventDefault();
+    };
+
+    const handleKeyDown = (e: KeyboardEvent) => {
+      const key = e.key.toUpperCase();
+      const isModifier = e.ctrlKey || e.metaKey;
+
+      if (
+        e.key === 'F12' ||
+        (isModifier && e.shiftKey && (key === 'I' || key === 'J' || key === 'C')) ||
+        (e.metaKey && e.altKey && (key === 'I' || key === 'J' || key === 'C' || key === 'U')) ||
+        (isModifier && (key === 'U' || key === 'S'))
+      ) {
+        e.preventDefault();
+      }
+    };
+
+    document.addEventListener('contextmenu', handleContextMenu);
+    document.addEventListener('keydown', handleKeyDown);
+    return () => {
+      document.removeEventListener('contextmenu', handleContextMenu);
+      document.removeEventListener('keydown', handleKeyDown);
+    };
+  }, []);
+
   const handleNavigate = useCallback((view: ActiveView) => {
     setRoute({ view });
     const pathMap: Record<ActiveView, string> = {
