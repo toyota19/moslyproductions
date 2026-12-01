@@ -38,9 +38,14 @@ export async function safeReadJson<T>(response: Response): Promise<JsonResponseR
   }
 }
 
-const API_BASE = (import.meta.env.VITE_API_URL as string | undefined)?.replace(/\/+$/, '') || 'http://127.0.0.1:8000/api';
+const API_BASE =
+  (import.meta.env.VITE_API_URL as string | undefined)?.replace(/\/+$/, '') ||
+  'https://api.moslyproductions.com/api';
 
 export function apiUrl(path: string): string {
   const cleanPath = path.startsWith('/') ? path : `/${path}`;
+  if (API_BASE.endsWith('/api') && cleanPath.startsWith('/api/')) {
+    return `${API_BASE}${cleanPath.slice(4)}`;
+  }
   return `${API_BASE}${cleanPath}`;
 }
