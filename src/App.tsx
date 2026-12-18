@@ -5,6 +5,7 @@
 
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { AdminView } from './components/AdminView';
+import { AmbientCursorSpotlight } from './components/AmbientCursorSpotlight';
 import { DigitalPassView } from './components/DigitalPassView';
 import { ActiveView, Navbar } from './components/Navbar';
 import { PurchaseView } from './components/PurchaseView';
@@ -217,6 +218,7 @@ export default function App() {
 
   return (
     <div className="min-h-screen flex flex-col bg-[#09090B] text-zinc-50">
+      <AmbientCursorSpotlight />
       <Navbar
         activeView={activeNavView}
         onNavigate={handleNavigate}
@@ -258,7 +260,7 @@ export default function App() {
         )}
       </div>
 
-      <footer className="border-t border-white/10 bg-[#09090B] py-6">
+      <footer className="relative z-10 border-t border-white/10 bg-[#09090B]/75 backdrop-blur-xl py-6">
         <div className="mx-auto flex max-w-7xl flex-col gap-3 px-4 text-xs text-zinc-500 sm:flex-row sm:items-center sm:justify-between sm:px-6 lg:px-8">
           <div>MOSLY · Taquilla Oficial</div>
           <div className="flex items-center gap-5">

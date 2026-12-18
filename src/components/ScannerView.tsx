@@ -23,7 +23,10 @@ import {
   ZONE_PRICING,
 } from '../types';
 import { apiUrl, safeParseJson } from '../utils/api';
+import { handleSpotlightMove } from '../utils/spotlight';
+import scannerBg from '../assets/images/scanner-bg.webp';
 import { AuthGate } from './AuthGate';
+import { PageBackdrop } from './PageBackdrop';
 
 interface ScannerViewProps {
   authToken: string | null;
@@ -64,6 +67,7 @@ function formatTimeOnly(iso: string | null | undefined): string {
 function parseTicketZone(raw?: string): TicketZone {
   const lower = String(raw ?? 'general').toLowerCase();
   if (lower.includes('vip')) return 'vip';
+  if (lower.includes('bar')) return 'zona_bar';
   if (lower.includes('mesa')) return 'mesa_box_6';
   if (lower.includes('box')) return 'box_individual';
   return 'general';
@@ -178,6 +182,7 @@ export const ScannerView: React.FC<ScannerViewProps> = ({
       let approvedTotalCount = 0;
       let vipUsedCount = 0;
       let generalUsedCount = 0;
+      let zonaBarUsedCount = 0;
       let boxIndividualUsedCount = 0;
       let mesaBoxUsedCount = 0;
 
@@ -209,6 +214,7 @@ export const ScannerView: React.FC<ScannerViewProps> = ({
           const zone = parseTicketZone(resumen[0]?.tipo_entrada);
 
           if (zone === 'vip') vipUsedCount += effectiveUsed;
+          else if (zone === 'zona_bar') zonaBarUsedCount += effectiveUsed;
           else if (zone === 'mesa_box_6') mesaBoxUsedCount += effectiveUsed;
           else if (zone === 'box_individual') boxIndividualUsedCount += effectiveUsed;
           else generalUsedCount += effectiveUsed;
@@ -255,6 +261,7 @@ export const ScannerView: React.FC<ScannerViewProps> = ({
           peopleEnteredCount: usedCount,
           vipUsedCount,
           generalUsedCount,
+          zonaBarUsedCount,
           boxIndividualUsedCount,
           mesaBoxUsedCount,
         },
@@ -328,6 +335,7 @@ export const ScannerView: React.FC<ScannerViewProps> = ({
               peopleEnteredCount: 0,
               vipUsedCount: 0,
               generalUsedCount: 0,
+              zonaBarUsedCount: 0,
               boxIndividualUsedCount: 0,
               mesaBoxUsedCount: 0,
             };
@@ -338,6 +346,7 @@ export const ScannerView: React.FC<ScannerViewProps> = ({
               peopleEnteredCount: currentStats.peopleEnteredCount + 1,
               vipUsedCount: scanZone === 'vip' ? currentStats.vipUsedCount + 1 : currentStats.vipUsedCount,
               generalUsedCount: scanZone === 'general' ? currentStats.generalUsedCount + 1 : currentStats.generalUsedCount,
+              zonaBarUsedCount: scanZone === 'zona_bar' ? currentStats.zonaBarUsedCount + 1 : currentStats.zonaBarUsedCount,
               boxIndividualUsedCount: scanZone === 'box_individual' ? currentStats.boxIndividualUsedCount + 1 : currentStats.boxIndividualUsedCount,
               mesaBoxUsedCount: scanZone === 'mesa_box_6' ? currentStats.mesaBoxUsedCount + 1 : currentStats.mesaBoxUsedCount,
             };
@@ -562,9 +571,12 @@ export const ScannerView: React.FC<ScannerViewProps> = ({
 
   if (isCheckingAuth) {
     return (
-      <main className="mx-auto flex min-h-[calc(100vh-8rem)] max-w-7xl items-center justify-center px-4">
-        <Loader2 className="h-7 w-7 animate-spin text-amber-500" />
-      </main>
+      <div className="relative min-h-[calc(100vh-8rem)]">
+        <PageBackdrop imageSrc={scannerBg} alt="Control de Puerta MOSLY" />
+        <main className="relative z-10 mx-auto flex min-h-[calc(100vh-8rem)] max-w-7xl items-center justify-center px-4">
+          <Loader2 className="h-7 w-7 animate-spin text-amber-500" />
+        </main>
+      </div>
     );
   }
 
@@ -573,20 +585,23 @@ export const ScannerView: React.FC<ScannerViewProps> = ({
       <AuthGate
         title="Control de Puerta"
         subtitle="Inicia sesión con tu clave de equipo para habilitar el escáner de acceso."
+        backgroundImage={scannerBg}
         onAuthenticated={onAuthenticated}
       />
     );
   }
 
   return (
-    <main className="mx-auto max-w-7xl px-4 py-6 sm:py-8 sm:px-6 lg:px-8 pb-28 sm:pb-12">
+    <div className="relative min-h-[calc(100vh-8rem)]">
+      <PageBackdrop imageSrc={scannerBg} alt="Control de Puerta MOSLY" />
+      <main className="relative z-10 mx-auto max-w-7xl px-4 py-6 sm:py-8 sm:px-6 lg:px-8 pb-28 sm:pb-12">
       {/* Header */}
-      <div className="flex flex-wrap items-center justify-between gap-3 border-b border-white/10 pb-5">
+      <div className="flex flex-wrap items-center justify-between gap-3 border-b border-white/15 pb-5">
         <div>
-          <h1 className="font-display text-2xl sm:text-3xl font-bold text-zinc-50">
+          <h1 className="font-display text-2xl sm:text-3xl font-bold text-zinc-50 drop-shadow-sm">
             Control de Puerta
           </h1>
-          <p className="mt-0.5 text-xs sm:text-sm text-zinc-400">
+          <p className="mt-0.5 text-xs sm:text-sm text-zinc-300">
             Lectura instantánea de pases digitales MOSLY.
           </p>
         </div>
@@ -596,7 +611,7 @@ export const ScannerView: React.FC<ScannerViewProps> = ({
             type="button"
             onClick={() => setSoundEnabled((prev) => !prev)}
             aria-label={soundEnabled ? 'Silenciar alertas' : 'Activar sonido y vibración'}
-            className="inline-flex items-center gap-1.5 rounded-lg border border-white/15 bg-[#111114] px-3 py-2 text-xs font-medium text-zinc-200 hover:bg-zinc-800"
+            className="mosly-glass-subcard mosly-secondary-btn inline-flex items-center gap-1.5 rounded-lg border border-white/15 px-3 py-2 text-xs font-medium text-zinc-200 hover:bg-white/10"
           >
             {soundEnabled ? (
               <>
@@ -605,7 +620,7 @@ export const ScannerView: React.FC<ScannerViewProps> = ({
               </>
             ) : (
               <>
-                <VolumeX className="h-3.5 w-3.5 text-zinc-500" />
+                <VolumeX className="h-3.5 w-3.5 text-zinc-400" />
                 <span className="hidden sm:inline">En silencio</span>
               </>
             )}
@@ -615,7 +630,7 @@ export const ScannerView: React.FC<ScannerViewProps> = ({
             type="button"
             onClick={fetchRecent}
             disabled={isRefreshingRecent}
-            className="inline-flex items-center gap-1.5 rounded-lg border border-white/15 bg-[#111114] px-3 py-2 text-xs font-medium text-zinc-200 hover:bg-zinc-800 disabled:opacity-60"
+            className="mosly-glass-subcard mosly-secondary-btn inline-flex items-center gap-1.5 rounded-lg border border-white/15 px-3 py-2 text-xs font-medium text-zinc-200 hover:bg-white/10 disabled:opacity-60"
           >
             <RefreshCw className={`h-3.5 w-3.5 ${isRefreshingRecent ? 'animate-spin' : ''}`} />
             <span className="hidden sm:inline">Actualizar</span>
@@ -624,7 +639,7 @@ export const ScannerView: React.FC<ScannerViewProps> = ({
           <button
             type="button"
             onClick={onLogout}
-            className="inline-flex items-center gap-1.5 rounded-lg border border-white/15 bg-[#111114] px-3 py-2 text-xs font-medium text-zinc-300 hover:border-red-500/40 hover:text-red-300"
+            className="mosly-glass-subcard mosly-secondary-btn inline-flex items-center gap-1.5 rounded-lg border border-white/15 px-3 py-2 text-xs font-medium text-zinc-300 hover:border-red-500/40 hover:text-red-300"
           >
             <LogOut className="h-3.5 w-3.5" />
             <span className="hidden sm:inline">Salir</span>
@@ -633,7 +648,10 @@ export const ScannerView: React.FC<ScannerViewProps> = ({
       </div>
 
       {/* Live Attendance Strip */}
-      <div className="mt-5 grid grid-cols-3 sm:grid-cols-6 divide-x divide-white/10 rounded-xl border border-white/10 bg-[#111114]">
+      <div
+        onPointerMove={handleSpotlightMove}
+        className="mosly-spotlight-card mosly-glass-panel mt-5 grid grid-cols-3 sm:grid-cols-7 divide-x divide-white/10 overflow-hidden rounded-xl border border-white/15"
+      >
         <div className="p-3.5 sm:p-4">
           <div className="text-[11px] text-zinc-400">Personas adentro</div>
           <div className="mt-1 font-mono text-xl sm:text-2xl font-semibold tabular-nums text-emerald-400">
@@ -656,13 +674,19 @@ export const ScannerView: React.FC<ScannerViewProps> = ({
           </div>
         </div>
         <div className="hidden sm:block p-4">
+          <div className="text-[11px] text-zinc-400">Zona Bar</div>
+          <div className="mt-1 font-mono text-2xl font-semibold tabular-nums text-zinc-200">
+            {recentData?.stats.zonaBarUsedCount ?? 0}
+          </div>
+        </div>
+        <div className="hidden sm:block p-4">
           <div className="text-[11px] text-zinc-400">VIP</div>
           <div className="mt-1 font-mono text-2xl font-semibold tabular-nums text-amber-400">
             {recentData?.stats.vipUsedCount ?? 0}
           </div>
         </div>
         <div className="hidden sm:block p-4">
-          <div className="text-[11px] text-zinc-400">Box Ind.</div>
+          <div className="text-[11px] text-zinc-400">Box Stand.</div>
           <div className="mt-1 font-mono text-2xl font-semibold tabular-nums text-zinc-200">
             {recentData?.stats.boxIndividualUsedCount ?? 0}
           </div>
@@ -678,7 +702,10 @@ export const ScannerView: React.FC<ScannerViewProps> = ({
       {/* Scanner Workspace */}
       <div className="mt-5 grid grid-cols-1 gap-6 lg:grid-cols-12 items-start">
         {/* Camera Feed */}
-        <div className="lg:col-span-7 overflow-hidden rounded-xl border border-white/10 bg-[#111114]">
+        <div
+          onPointerMove={handleSpotlightMove}
+          className="mosly-spotlight-card mosly-glass-panel lg:col-span-7 overflow-hidden rounded-xl border border-white/15"
+        >
           <div className="flex flex-wrap items-center justify-between gap-2 border-b border-white/10 px-4 py-3">
             <div className="flex items-center gap-2 text-xs font-medium text-zinc-200">
               {cameraActive ? (
@@ -713,7 +740,7 @@ export const ScannerView: React.FC<ScannerViewProps> = ({
             )}
           </div>
 
-          <div className="relative aspect-[3/4] sm:aspect-[4/3] w-full bg-[#09090B] flex items-center justify-center overflow-hidden">
+          <div className="relative aspect-[3/4] sm:aspect-[4/3] w-full bg-[#09090B]/55 flex items-center justify-center overflow-hidden">
             <video
               ref={videoRef}
               playsInline
@@ -754,13 +781,13 @@ export const ScannerView: React.FC<ScannerViewProps> = ({
           </div>
 
           {/* One-handed Bottom Thumb Control Dock (Desktop inline, Mobile ergonomic) */}
-          <div className="grid grid-cols-3 gap-2 border-t border-white/10 p-3 bg-[#111114]">
+          <div className="grid grid-cols-3 gap-2 border-t border-white/10 p-3 bg-black/25 backdrop-blur-md">
             <button
               type="button"
               onClick={() => (cameraActive ? stopCamera() : startCamera(selectedDeviceId || undefined))}
               className={`flex items-center justify-center gap-1.5 rounded-lg py-3 px-2 text-xs font-semibold transition-colors ${
                 cameraActive
-                  ? 'border border-white/15 bg-[#09090B] text-zinc-200'
+                  ? 'mosly-glass-subcard border border-white/15 text-zinc-200'
                   : 'bg-amber-500 text-zinc-950'
               }`}
             >
@@ -781,7 +808,7 @@ export const ScannerView: React.FC<ScannerViewProps> = ({
             <button
               type="button"
               onClick={() => qrFileInputRef.current?.click()}
-              className="flex items-center justify-center gap-1.5 rounded-lg border border-white/15 bg-[#09090B] py-3 px-2 text-xs font-medium text-zinc-200 hover:bg-zinc-800"
+              className="mosly-glass-subcard flex items-center justify-center gap-1.5 rounded-lg border border-white/15 py-3 px-2 text-xs font-medium text-zinc-200 hover:bg-white/10"
             >
               <ImageUp className="h-4 w-4 text-amber-400" />
               <span>Imagen QR</span>
@@ -790,7 +817,7 @@ export const ScannerView: React.FC<ScannerViewProps> = ({
             <button
               type="button"
               onClick={() => setShowManualSheet((prev) => !prev)}
-              className="flex items-center justify-center gap-1.5 rounded-lg border border-white/15 bg-[#09090B] py-3 px-2 text-xs font-medium text-zinc-200 hover:bg-zinc-800"
+              className="mosly-glass-subcard flex items-center justify-center gap-1.5 rounded-lg border border-white/15 py-3 px-2 text-xs font-medium text-zinc-200 hover:bg-white/10"
             >
               <Keyboard className="h-4 w-4 text-amber-400" />
               <span>Manual</span>
@@ -800,7 +827,7 @@ export const ScannerView: React.FC<ScannerViewProps> = ({
           {showManualSheet && (
             <form
               onSubmit={handleManualSubmit}
-              className="flex gap-2 border-t border-white/10 bg-[#09090B] p-3"
+              className="flex gap-2 border-t border-white/10 bg-black/35 p-3 backdrop-blur-md"
             >
               <input
                 type="text"
@@ -808,7 +835,7 @@ export const ScannerView: React.FC<ScannerViewProps> = ({
                 value={manualCode}
                 onChange={(e) => setManualCode(e.target.value)}
                 placeholder="Pega el código del pase..."
-                className="min-w-0 flex-1 rounded-lg border border-white/15 bg-[#111114] px-3 py-2.5 font-mono text-xs text-zinc-100 placeholder:text-zinc-600 focus:border-amber-500 focus:outline-none"
+                className="mosly-glass-subcard min-w-0 flex-1 rounded-lg border border-white/15 px-3 py-2.5 font-mono text-xs text-zinc-100 placeholder:text-zinc-500 focus:border-amber-500 focus:outline-none"
               />
               <button
                 type="submit"
@@ -822,7 +849,10 @@ export const ScannerView: React.FC<ScannerViewProps> = ({
         </div>
 
         {/* Right: Recent Door Log */}
-        <div className="lg:col-span-5 overflow-hidden rounded-xl border border-white/10 bg-[#111114]">
+        <div
+          onPointerMove={handleSpotlightMove}
+          className="mosly-spotlight-card mosly-glass-panel lg:col-span-5 overflow-hidden rounded-xl border border-white/15"
+        >
           <div className="border-b border-white/10 px-5 py-3.5">
             <h2 className="font-display text-sm font-semibold text-zinc-100">
               Últimos ingresos confirmados
@@ -985,6 +1015,7 @@ export const ScannerView: React.FC<ScannerViewProps> = ({
           </div>
         </div>
       )}
-    </main>
+      </main>
+    </div>
   );
 };

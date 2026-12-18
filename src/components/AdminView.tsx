@@ -23,7 +23,10 @@ import {
   ZONE_PRICING,
 } from '../types';
 import { apiUrl, safeParseJson } from '../utils/api';
+import { handleSpotlightMove } from '../utils/spotlight';
+import adminBg from '../assets/images/admin-bg.webp';
 import { AuthGate } from './AuthGate';
+import { PageBackdrop } from './PageBackdrop';
 
 interface AdminViewProps {
   authToken: string | null;
@@ -171,6 +174,8 @@ export const AdminView: React.FC<AdminViewProps> = ({
         const primerTipo = String(resumen[0]?.tipo_entrada ?? 'general').toLowerCase();
         const zone: TicketRecord['zone'] = primerTipo.includes('vip')
           ? 'vip'
+          : primerTipo.includes('bar')
+          ? 'zona_bar'
           : primerTipo.includes('mesa')
           ? 'mesa_box_6'
           : primerTipo.includes('box')
@@ -430,9 +435,12 @@ export const AdminView: React.FC<AdminViewProps> = ({
 
   if (isCheckingAuth) {
     return (
-      <main className="mx-auto flex min-h-[calc(100vh-8rem)] max-w-7xl items-center justify-center px-4">
-        <Loader2 className="h-7 w-7 animate-spin text-amber-500" />
-      </main>
+      <div className="relative min-h-[calc(100vh-8rem)]">
+        <PageBackdrop imageSrc={adminBg} alt="Panel de Administración MOSLY" />
+        <main className="relative z-10 mx-auto flex min-h-[calc(100vh-8rem)] max-w-7xl items-center justify-center px-4">
+          <Loader2 className="h-7 w-7 animate-spin text-amber-500" />
+        </main>
+      </div>
     );
   }
 
@@ -441,20 +449,23 @@ export const AdminView: React.FC<AdminViewProps> = ({
       <AuthGate
         title="Panel de Administración"
         subtitle="Ingresa la clave autorizada para revisar comprobantes de pago y emitir pases digitales."
+        backgroundImage={adminBg}
         onAuthenticated={onAuthenticated}
       />
     );
   }
 
   return (
-    <main className="mx-auto max-w-7xl px-4 py-8 sm:px-6 lg:px-8">
+    <div className="relative min-h-[calc(100vh-8rem)]">
+      <PageBackdrop imageSrc={adminBg} alt="Panel de Administración MOSLY" />
+      <main className="relative z-10 mx-auto max-w-7xl px-4 py-8 sm:px-6 lg:px-8">
       {/* Header Row */}
-      <div className="flex flex-wrap items-center justify-between gap-4 border-b border-white/10 pb-6">
+      <div className="flex flex-wrap items-center justify-between gap-4 border-b border-white/15 pb-6">
         <div>
-          <h1 className="font-display text-2xl sm:text-3xl font-bold text-zinc-50">
+          <h1 className="font-display text-2xl sm:text-3xl font-bold text-zinc-50 drop-shadow-sm">
             Gestión de Entradas
           </h1>
-          <p className="mt-1 text-sm text-zinc-400">
+          <p className="mt-1 text-sm text-zinc-300">
             Verifica los comprobantes recibidos para activar y emitir los pases digitales.
           </p>
         </div>
@@ -464,7 +475,7 @@ export const AdminView: React.FC<AdminViewProps> = ({
             type="button"
             onClick={fetchOrders}
             disabled={isLoadingOrders}
-            className="inline-flex items-center gap-2 rounded-lg border border-white/15 bg-[#111114] px-3.5 py-2 text-xs font-medium text-zinc-200 transition-colors hover:bg-zinc-800 disabled:opacity-60"
+            className="mosly-glass-subcard mosly-secondary-btn inline-flex items-center gap-2 rounded-lg border border-white/15 px-3.5 py-2 text-xs font-medium text-zinc-200 hover:bg-white/10 disabled:opacity-60"
           >
             <RefreshCw className={`h-3.5 w-3.5 ${isLoadingOrders ? 'animate-spin' : ''}`} />
             <span>Actualizar</span>
@@ -472,7 +483,7 @@ export const AdminView: React.FC<AdminViewProps> = ({
           <button
             type="button"
             onClick={onLogout}
-            className="inline-flex items-center gap-2 rounded-lg border border-white/15 bg-[#111114] px-3.5 py-2 text-xs font-medium text-zinc-300 transition-colors hover:border-red-500/40 hover:text-red-300"
+            className="mosly-glass-subcard mosly-secondary-btn inline-flex items-center gap-2 rounded-lg border border-white/15 px-3.5 py-2 text-xs font-medium text-zinc-300 hover:border-red-500/40 hover:text-red-300"
           >
             <LogOut className="h-3.5 w-3.5" />
             <span>Salir</span>
@@ -481,7 +492,10 @@ export const AdminView: React.FC<AdminViewProps> = ({
       </div>
 
       {/* KPI Strip */}
-      <div className="mt-6 grid grid-cols-2 divide-y sm:divide-y-0 sm:divide-x divide-white/10 rounded-xl border border-white/10 bg-[#111114] sm:grid-cols-4">
+      <div
+        onPointerMove={handleSpotlightMove}
+        className="mosly-spotlight-card mosly-glass-panel mt-6 grid grid-cols-2 divide-y sm:divide-y-0 sm:divide-x divide-white/10 overflow-hidden rounded-xl border border-white/15 sm:grid-cols-4"
+      >
         <div className="p-4 sm:p-5">
           <div className="text-xs text-zinc-400">Total registradas</div>
           <div className="mt-1 font-mono text-2xl font-semibold tabular-nums text-zinc-50">
@@ -510,7 +524,7 @@ export const AdminView: React.FC<AdminViewProps> = ({
 
       {/* Filter & Search Bar */}
       <div className="mt-6 flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between">
-        <div className="inline-flex flex-wrap items-center gap-1 rounded-lg border border-white/10 bg-[#111114] p-1">
+        <div className="mosly-glass-panel inline-flex flex-wrap items-center gap-1 rounded-lg border border-white/15 p-1">
           {(
             [
               { id: 'all', label: 'Todas' },
@@ -543,7 +557,7 @@ export const AdminView: React.FC<AdminViewProps> = ({
             value={searchQuery}
             onChange={(e) => setSearchQuery(e.target.value)}
             placeholder="Buscar cliente, correo u orden..."
-            className="w-full rounded-lg border border-white/15 bg-[#111114] py-2 pl-9 pr-3 text-xs text-zinc-100 placeholder:text-zinc-500 focus:border-amber-500 focus:outline-none"
+            className="mosly-glass-panel w-full rounded-lg border border-white/15 py-2 pl-9 pr-3 text-xs text-zinc-100 placeholder:text-zinc-400 focus:border-amber-500 focus:outline-none"
           />
         </div>
       </div>
@@ -575,7 +589,10 @@ export const AdminView: React.FC<AdminViewProps> = ({
       {/* Master-Detail Grid */}
       <div className="mt-6 grid grid-cols-1 gap-6 lg:grid-cols-12 items-start">
         {/* Left: Orders Table */}
-        <div className="lg:col-span-7 overflow-hidden rounded-xl border border-white/10 bg-[#111114]">
+        <div
+          onPointerMove={handleSpotlightMove}
+          className="mosly-spotlight-card mosly-glass-panel lg:col-span-7 overflow-hidden rounded-xl border border-white/15"
+        >
           {isLoadingOrders && orders.length === 0 ? (
             <div className="space-y-3 p-6">
               {[1, 2, 3, 4].map((row) => (
@@ -660,7 +677,10 @@ export const AdminView: React.FC<AdminViewProps> = ({
         </div>
 
         {/* Right: Receipt & Pass Inspector */}
-        <div className="lg:col-span-5 rounded-xl border border-white/10 bg-[#111114] p-6">
+        <div
+          onPointerMove={handleSpotlightMove}
+          className="mosly-spotlight-card mosly-glass-panel lg:col-span-5 overflow-hidden rounded-xl border border-white/15 p-6"
+        >
           {selectedOrder ? (
             <div className="space-y-6">
               <div className="flex items-start justify-between gap-4 border-b border-white/10 pb-4">
@@ -779,7 +799,7 @@ export const AdminView: React.FC<AdminViewProps> = ({
                   <button
                     type="button"
                     onClick={() => setZoomedReceiptUrl(selectedOrder.receipt_filename)}
-                    className="mt-2 block w-full overflow-hidden rounded-lg border border-white/10 bg-[#09090B]"
+                    className="mosly-glass-subcard mt-2 block w-full overflow-hidden rounded-lg border border-white/15"
                   >
                     <img
                       src={selectedOrder.receipt_filename}
@@ -788,7 +808,7 @@ export const AdminView: React.FC<AdminViewProps> = ({
                     />
                   </button>
                 ) : (
-                  <div className="mt-2 flex h-32 w-full items-center justify-center rounded-lg border border-white/10 bg-[#09090B] text-xs text-zinc-500">
+                  <div className="mosly-glass-subcard mt-2 flex h-32 w-full items-center justify-center rounded-lg border border-white/15 text-xs text-zinc-400">
                     Comprobante no disponible
                   </div>
                 )}
@@ -806,7 +826,7 @@ export const AdminView: React.FC<AdminViewProps> = ({
                     </span>
                   </div>
 
-                  <div className="flex flex-col sm:flex-row items-center gap-4 rounded-lg border border-white/10 bg-[#09090B] p-4">
+                  <div className="mosly-glass-subcard flex flex-col sm:flex-row items-center gap-4 rounded-lg border border-white/15 p-4">
                     <img
                       src={selectedOrder.qr_data_url}
                       alt={`QR ${selectedOrder.id}`}
@@ -822,7 +842,7 @@ export const AdminView: React.FC<AdminViewProps> = ({
                       <a
                         href={selectedOrder.qr_data_url}
                         download={`entrada-mosly-${selectedOrder.id}.png`}
-                        className="inline-flex w-full items-center justify-center gap-1.5 rounded-md border border-white/15 bg-[#111114] px-3 py-2 text-xs font-medium text-zinc-200 hover:bg-zinc-800 transition-colors"
+                        className="mosly-glass-subcard inline-flex w-full items-center justify-center gap-1.5 rounded-md border border-white/15 px-3 py-2 text-xs font-medium text-zinc-200 hover:bg-white/10 transition-colors"
                       >
                         <Download className="h-3.5 w-3.5" />
                         <span>Descargar imagen QR</span>
@@ -874,7 +894,7 @@ export const AdminView: React.FC<AdminViewProps> = ({
                     type="button"
                     disabled={actionLoadingId === selectedOrder.id}
                     onClick={() => handleResendEmail(selectedOrder.id)}
-                    className="inline-flex w-full items-center justify-center gap-2 rounded-lg border border-white/15 bg-[#09090B] px-4 py-2.5 text-xs font-medium text-zinc-200 transition-colors hover:bg-zinc-800 disabled:opacity-60"
+                    className="mosly-glass-subcard inline-flex w-full items-center justify-center gap-2 rounded-lg border border-white/15 px-4 py-2.5 text-xs font-medium text-zinc-200 transition-colors hover:bg-white/10 disabled:opacity-60"
                   >
                                         {actionLoadingId === selectedOrder.id ? (
                       <>
@@ -913,7 +933,7 @@ export const AdminView: React.FC<AdminViewProps> = ({
         >
           <div
             onClick={(e) => e.stopPropagation()}
-            className="relative max-h-[90vh] max-w-4xl overflow-auto rounded-xl border border-white/15 bg-[#111114] p-4"
+            className="mosly-glass-panel relative max-h-[90vh] max-w-4xl overflow-auto rounded-xl border border-white/15 p-4"
           >
             <button
               type="button"
@@ -941,7 +961,7 @@ export const AdminView: React.FC<AdminViewProps> = ({
         >
           <div
             onClick={(e) => e.stopPropagation()}
-            className="w-full max-w-lg rounded-xl border border-white/15 bg-[#111114] p-6 shadow-2xl space-y-5"
+            className="mosly-glass-panel w-full max-w-lg rounded-xl border border-white/15 p-6 shadow-2xl space-y-5"
           >
             <div className="flex items-start justify-between gap-3 border-b border-white/10 pb-4">
               <div>
@@ -1033,6 +1053,7 @@ export const AdminView: React.FC<AdminViewProps> = ({
           </div>
         </div>
       )}
-    </main>
+      </main>
+    </div>
   );
 };

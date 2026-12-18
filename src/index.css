@@ -17,3 +17,257 @@
     font-family: var(--font-display);
   }
 }
+
+/* =====================================================================
+   MOSLY MICROINTERACCIONES & EFECTOS DE PUNTERO (60 FPS GPU-COMPOSITING)
+   ===================================================================== */
+
+/* 1. Halo de luz ambiental que sigue al cursor suavemente */
+.mosly-ambient-spotlight-layer {
+  position: fixed;
+  inset: 0;
+  z-index: 30;
+  pointer-events: none;
+  overflow: hidden;
+}
+
+.mosly-ambient-spotlight-orb {
+  position: absolute;
+  top: 0;
+  left: 0;
+  width: 680px;
+  height: 680px;
+  border-radius: 9999px;
+  opacity: 0;
+  will-change: transform, opacity;
+  transition: opacity 0.45s cubic-bezier(0.22, 1, 0.36, 1);
+  background: radial-gradient(
+    circle at center,
+    rgba(245, 158, 11, 0.065) 0%,
+    rgba(217, 119, 6, 0.03) 34%,
+    rgba(245, 158, 11, 0.008) 56%,
+    transparent 72%
+  );
+  pointer-events: none;
+}
+
+/* 2. Iluminación reactiva de superficie + borde en tarjetas y contenedores */
+.mosly-spotlight-card {
+  position: relative;
+}
+
+.mosly-spotlight-card::before,
+.mosly-spotlight-card::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  border-radius: inherit;
+  pointer-events: none;
+  opacity: 0;
+  transition: opacity 0.38s cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+/* Brillo sutil sobre la superficie */
+.mosly-spotlight-card::before {
+  z-index: 1;
+  background: radial-gradient(
+    var(--spotlight-size, 420px) circle at var(--mouse-x, 50%) var(--mouse-y, 50%),
+    rgba(245, 158, 11, var(--spotlight-surface-alpha, 0.08)),
+    rgba(217, 119, 6, 0.02) 45%,
+    transparent 70%
+  );
+}
+
+/* Iluminación exacta sobre el borde de 1px mediante mask-composite */
+.mosly-spotlight-card::after {
+  z-index: 20;
+  padding: 1px;
+  background: radial-gradient(
+    var(--spotlight-border-size, 260px) circle at var(--mouse-x, 50%) var(--mouse-y, 50%),
+    rgba(245, 158, 11, var(--spotlight-border-alpha, 0.65)),
+    rgba(251, 191, 36, 0.2) 42%,
+    transparent 72%
+  );
+  -webkit-mask: linear-gradient(#fff 0 0) content-box, linear-gradient(#fff 0 0);
+  -webkit-mask-composite: xor;
+  mask: linear-gradient(#fff 0 0) content-box, linear-gradient(#fff 0 0);
+  mask-composite: exclude;
+}
+
+.mosly-spotlight-card:hover::before,
+.mosly-spotlight-card:hover::after {
+  opacity: 1;
+}
+
+/* Paneles translúcidos Glassmorphism sobre fondos de pantalla (Admin / Escáner) */
+.mosly-glass-panel {
+  background-color: rgba(12, 12, 16, 0.58);
+  backdrop-filter: blur(20px) saturate(140%);
+  -webkit-backdrop-filter: blur(20px) saturate(140%);
+  box-shadow:
+    0 14px 42px -12px rgba(0, 0, 0, 0.68),
+    inset 0 1px 0 0 rgba(255, 255, 255, 0.08);
+}
+
+.mosly-glass-subcard {
+  background-color: rgba(9, 9, 11, 0.45);
+  backdrop-filter: blur(12px);
+  -webkit-backdrop-filter: blur(12px);
+}
+
+/* 3. Botones principales con micro-escala, desplazamiento magnético y brillo */
+.mosly-cta-btn {
+  position: relative;
+  overflow: hidden;
+  transform: translate3d(var(--mag-x, 0px), var(--mag-y, 0px), 0) scale(1);
+  transition:
+    transform 0.24s cubic-bezier(0.22, 1, 0.36, 1),
+    box-shadow 0.24s cubic-bezier(0.22, 1, 0.36, 1),
+    border-color 0.24s cubic-bezier(0.22, 1, 0.36, 1),
+    background-color 0.24s cubic-bezier(0.22, 1, 0.36, 1),
+    opacity 0.2s ease;
+  will-change: transform;
+}
+
+.mosly-cta-btn::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  border-radius: inherit;
+  pointer-events: none;
+  opacity: 0;
+  background: radial-gradient(
+    180px circle at var(--mouse-x, 50%) var(--mouse-y, 50%),
+    rgba(255, 255, 255, 0.22),
+    transparent 65%
+  );
+  transition: opacity 0.3s cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+.mosly-cta-btn:not(:disabled):hover {
+  transform: translate3d(var(--mag-x, 0px), var(--mag-y, 0px), 0) scale(1.03);
+}
+
+.mosly-cta-btn:not(:disabled):hover::after {
+  opacity: 1;
+}
+
+.mosly-cta-btn:not(:disabled):active {
+  transform: translate3d(var(--mag-x, 0px), var(--mag-y, 0px), 0) scale(0.98);
+}
+
+.mosly-cta-btn:disabled {
+  cursor: not-allowed;
+  transform: none !important;
+}
+
+.mosly-cta-btn:disabled::after {
+  opacity: 0 !important;
+}
+
+/* Variante sutil para botones secundarios */
+.mosly-secondary-btn {
+  position: relative;
+  overflow: hidden;
+  transition:
+    transform 0.22s cubic-bezier(0.22, 1, 0.36, 1),
+    border-color 0.22s cubic-bezier(0.22, 1, 0.36, 1),
+    background-color 0.22s cubic-bezier(0.22, 1, 0.36, 1),
+    box-shadow 0.22s cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+.mosly-secondary-btn:not(:disabled):hover {
+  transform: scale(1.03);
+  border-color: rgba(245, 158, 11, 0.45);
+  box-shadow: 0 0 18px rgba(245, 158, 11, 0.14);
+}
+
+.mosly-secondary-btn:not(:disabled):active {
+  transform: scale(0.97);
+}
+
+.mosly-secondary-btn:disabled {
+  cursor: not-allowed;
+  transform: none !important;
+  box-shadow: none !important;
+}
+
+/* 4. Controles - / + del selector de pases y transición del contador */
+.mosly-qty-btn {
+  transition:
+    transform 0.18s cubic-bezier(0.22, 1, 0.36, 1),
+    background-color 0.18s ease,
+    border-color 0.18s ease,
+    color 0.18s ease,
+    box-shadow 0.18s ease,
+    opacity 0.18s ease;
+}
+
+.mosly-qty-btn:not(:disabled):hover {
+  transform: scale(1.08);
+  border-color: rgba(245, 158, 11, 0.6);
+  background-color: rgba(245, 158, 11, 0.16);
+  color: #FCD34D;
+  box-shadow: 0 0 12px rgba(245, 158, 11, 0.22);
+}
+
+.mosly-qty-btn:not(:disabled):active {
+  transform: scale(0.94);
+}
+
+.mosly-qty-btn:disabled {
+  cursor: not-allowed;
+  opacity: 0.35;
+  transform: none !important;
+  box-shadow: none !important;
+}
+
+@keyframes moslyQtyPop {
+  0% {
+    opacity: 0.55;
+    transform: translateY(-2px) scale(1.16);
+  }
+  100% {
+    opacity: 1;
+    transform: translateY(0) scale(1);
+  }
+}
+
+.mosly-qty-pop {
+  display: inline-block;
+  animation: moslyQtyPop 0.24s cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+/* 5. Dispositivos táctiles y accesibilidad (prefers-reduced-motion) */
+@media (hover: none) {
+  .mosly-ambient-spotlight-layer,
+  .mosly-spotlight-card::before,
+  .mosly-spotlight-card::after,
+  .mosly-cta-btn::after {
+    display: none !important;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .mosly-ambient-spotlight-layer,
+  .mosly-spotlight-card::before,
+  .mosly-spotlight-card::after,
+  .mosly-cta-btn::after {
+    display: none !important;
+  }
+
+  .mosly-cta-btn,
+  .mosly-cta-btn:not(:disabled):hover,
+  .mosly-cta-btn:not(:disabled):active,
+  .mosly-secondary-btn,
+  .mosly-secondary-btn:not(:disabled):hover,
+  .mosly-qty-btn,
+  .mosly-qty-btn:not(:disabled):hover {
+    transform: none !important;
+    transition: background-color 0.15s ease, border-color 0.15s ease, opacity 0.15s ease !important;
+  }
+
+  .mosly-qty-pop {
+    animation: none !important;
+  }
+}

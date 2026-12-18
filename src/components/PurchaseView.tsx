@@ -6,13 +6,10 @@ import {
   CheckCircle2,
   Copy,
   CreditCard,
-  Flame,
   ImagePlus,
   Loader2,
   Mail,
-  Minus,
   Music2,
-  Plus,
   QrCode,
   ShieldCheck,
   Sparkles,
@@ -20,7 +17,7 @@ import {
   Trash2,
   Upload,
   Users,
-  Volume2,
+  X,
 } from 'lucide-react';
 import {
   EVENT_LOGO_URL,
@@ -32,13 +29,21 @@ import {
   ZONE_PRICING,
 } from '../types';
 import { apiUrl, safeParseJson } from '../utils/api';
+import { handleMagneticLeave, handleMagneticMove, handleSpotlightMove } from '../utils/spotlight';
+import etiquetaBarImage from '../assets/images/etiqueta-bar.webp';
+import etiquetaBoxStandingImage from '../assets/images/etiqueta-box-standing.webp';
+import etiquetaGeneralImage from '../assets/images/etiqueta-general.webp';
+import heroPrincipalImage from '../assets/images/hero-principal.webp';
+import etiquetaMesaBoxImage from '../assets/images/etiqueta-mesa-box.webp';
+import etiquetaVipImage from '../assets/images/etiqueta-vip.webp';
 
-const HERO_IMAGE = '/src/assets/images/hero_club_atmosphere_1794972877352.jpg';
+const HERO_IMAGE = heroPrincipalImage;
 const ZONE_IMAGES: Record<TicketZone, string> = {
-  general: '/src/assets/images/zone_general_floor_1794972877912.jpg',
-  vip: '/src/assets/images/zone_vip_lounge_1794972878404.jpg',
-  box_individual: '/src/assets/images/zone_vip_lounge_1794972878404.jpg',
-  mesa_box_6: '/src/assets/images/hero_club_atmosphere_1794972877352.jpg',
+  general: etiquetaGeneralImage,
+  zona_bar: etiquetaBarImage,
+  vip: etiquetaVipImage,
+  box_individual: etiquetaBoxStandingImage,
+  mesa_box_6: etiquetaMesaBoxImage,
 };
 
 const ALLOWED_MIME_TYPES = new Set(['image/jpeg', 'image/png', 'image/webp']);
@@ -46,6 +51,7 @@ const MAX_FILE_BYTES = 5 * 1024 * 1024; // 5 MB
 
 const DEFAULT_ZONE_TIPO_IDS: Record<TicketZone, number> = {
   general: 5,
+  zona_bar: 13,
   vip: 6,
   box_individual: 11,
   mesa_box_6: 12,
@@ -56,6 +62,15 @@ function mapMetodoPagoLaravel(method: PaymentMethod): 'Pago Móvil' | 'Transfere
   if (method === 'transferencia_bs' || method === 'transferencia_usd') return 'Transferencia';
   return 'Zelle';
 }
+
+function formatBs(amount: number): string {
+  return amount.toLocaleString('es-VE', {
+    minimumFractionDigits: 2,
+    maximumFractionDigits: 2,
+  });
+}
+
+const FIXED_TICKET_QUANTITY = 1;
 
 interface ConfirmedOrderSummary {
   id: string | number;
@@ -132,7 +147,10 @@ export const PurchaseView: React.FC<PurchaseViewProps> = ({
 }) => {
   const [currency, setCurrency] = useState<PaymentCurrency>('USD');
   const [paymentMethod, setPaymentMethod] = useState<PaymentMethod>('zelle');
-  const [ticketQuantity, setTicketQuantity] = useState<number>(1);
+  const [pendingPayPromptZone, setPendingPayPromptZone] = useState<TicketZone | null>(null);
+  const [bcvEuroRate, setBcvEuroRate] = useState<number | null>(null);
+  const [bcvEuroUpdatedAt, setBcvEuroUpdatedAt] = useState<string | null>(null);
+  const [bcvEuroLoading, setBcvEuroLoading] = useState<boolean>(true);
   const [buyerName, setBuyerName] = useState('');
   const [buyerCedula, setBuyerCedula] = useState('');
   const [buyerBirthDate, setBuyerBirthDate] = useState('');
@@ -159,6 +177,7 @@ export const PurchaseView: React.FC<PurchaseViewProps> = ({
   const [logoImgFailed, setLogoImgFailed] = useState(false);
   const [zoneImgFailed, setZoneImgFailed] = useState<Record<TicketZone, boolean>>({
     general: false,
+    zona_bar: false,
     vip: false,
     box_individual: false,
     mesa_box_6: false,
@@ -170,31 +189,84 @@ export const PurchaseView: React.FC<PurchaseViewProps> = ({
   const activeMethodDetail =
     availableMethods.find((m) => m.id === paymentMethod) ?? availableMethods[0];
 
-  const totalCalculated = activeZoneMeta.price * ticketQuantity;
+  const totalCalculated = activeZoneMeta.price * FIXED_TICKET_QUANTITY;
+  const totalCalculatedBs = bcvEuroRate && bcvEuroRate > 0 ? totalCalculated * bcvEuroRate : null;
 
   const scrollToSection = (id: string) => {
     document.getElementById(id)?.scrollIntoView({ behavior: 'smooth', block: 'start' });
   };
 
   useEffect(() => {
+    if (!pendingPayPromptZone) return;
+    const handleEsc = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        setPendingPayPromptZone(null);
+      }
+    };
+    window.addEventListener('keydown', handleEsc);
+    return () => window.removeEventListener('keydown', handleEsc);
+  }, [pendingPayPromptZone]);
+
+  useEffect(() => {
     let active = true;
+    setBcvEuroLoading(true);
     fetch(apiUrl('/eventos/activo'), { headers: { Accept: 'application/json' } })
       .then((res) => (res.ok ? res.json() : null))
-      .then((json) => {
-        if (!active || !json?.data?.tipos_entrada) return;
-        const mapped: Record<TicketZone, number> = { ...DEFAULT_ZONE_TIPO_IDS };
-        for (const item of json.data.tipos_entrada as Array<{ id: number; nombre: string }>) {
-          const n = item.nombre.toLowerCase();
-          if (n.includes('general')) mapped.general = item.id;
-          else if (n.includes('vip')) mapped.vip = item.id;
-          else if (n.includes('mesa') || n.includes('box 6') || n.includes('x6')) {
-            mapped.mesa_box_6 = item.id;
-          } else if (n.includes('box')) mapped.box_individual = item.id;
+      .then(async (json) => {
+        if (!active) return;
+
+        if (json?.data?.tipos_entrada) {
+          const mapped: Record<TicketZone, number> = { ...DEFAULT_ZONE_TIPO_IDS };
+          for (const item of json.data.tipos_entrada as Array<{ id: number; nombre: string }>) {
+            const n = item.nombre.toLowerCase();
+            if (n.includes('general')) mapped.general = item.id;
+            else if (n.includes('bar')) mapped.zona_bar = item.id;
+            else if (n.includes('vip')) mapped.vip = item.id;
+            else if (n.includes('mesa') || n.includes('box 6') || n.includes('x6')) {
+              mapped.mesa_box_6 = item.id;
+            } else if (n.includes('box')) mapped.box_individual = item.id;
+          }
+          setTipoEntradaIds(mapped);
         }
-        setTipoEntradaIds(mapped);
+
+        const apiRate = Number(json?.data?.tasa_bcv_euro?.tasa_exacta ?? json?.data?.tasa_bcv_euro?.tasa ?? 0);
+        if (apiRate > 0) {
+          setBcvEuroRate(apiRate);
+          setBcvEuroUpdatedAt(json?.data?.tasa_bcv_euro?.fecha_actualizacion ?? null);
+          setBcvEuroLoading(false);
+          return;
+        }
+
+        // Respaldo directo si la API aún no devolvió la tasa BCV Euro
+        try {
+          const extRes = await fetch('https://ve.dolarapi.com/v1/euros/oficial');
+          const extJson = extRes.ok ? await extRes.json() : null;
+          const extRate = Number(extJson?.promedio ?? 0);
+          if (active && extRate > 0) {
+            setBcvEuroRate(extRate);
+            setBcvEuroUpdatedAt(extJson?.fechaActualizacion ?? null);
+          }
+        } catch {
+          // Sin tasa disponible
+        } finally {
+          if (active) setBcvEuroLoading(false);
+        }
       })
-      .catch(() => {
-        // Mantiene IDs por defecto si no hay conexión al cargar catálogo
+      .catch(async () => {
+        // Mantiene IDs por defecto si no hay conexión al cargar catálogo, pero intenta cargar tasa BCV Euro
+        try {
+          const extRes = await fetch('https://ve.dolarapi.com/v1/euros/oficial');
+          const extJson = extRes.ok ? await extRes.json() : null;
+          const extRate = Number(extJson?.promedio ?? 0);
+          if (active && extRate > 0) {
+            setBcvEuroRate(extRate);
+            setBcvEuroUpdatedAt(extJson?.fechaActualizacion ?? null);
+          }
+        } catch {
+          // Ignorar
+        } finally {
+          if (active) setBcvEuroLoading(false);
+        }
       });
     return () => {
       active = false;
@@ -314,7 +386,7 @@ export const PurchaseView: React.FC<PurchaseViewProps> = ({
     }
 
     if (paymentRef.trim().length < 3) {
-      setFieldErrors({ referencia: 'El número de referencia debe tener al menos 3 caracteres.' });
+      setFieldErrors({ referencia: 'El número de referencia debe tener al menos 4   caracteres.' });
       setErrorMsg('Ingresa el número de referencia de pago.');
       return;
     }
@@ -345,7 +417,7 @@ export const PurchaseView: React.FC<PurchaseViewProps> = ({
       formData.append('referencia', paymentRef.trim());
       formData.append('comprobante', receiptFile);
       formData.append('entradas[0][tipo_entrada_id]', String(tipoEntradaIds[selectedZone]));
-      formData.append('entradas[0][cantidad]', String(ticketQuantity));
+      formData.append('entradas[0][cantidad]', String(FIXED_TICKET_QUANTITY));
 
       const response = await fetch(apiUrl('/ordenes'), {
         method: 'POST',
@@ -385,7 +457,7 @@ export const PurchaseView: React.FC<PurchaseViewProps> = ({
         buyer_name: buyerName.trim(),
         buyer_email: buyerEmail.trim(),
         zone: selectedZone,
-        people_count: activeZoneMeta.peopleCount * ticketQuantity,
+        people_count: activeZoneMeta.peopleCount * FIXED_TICKET_QUANTITY,
         amount: totalCalculated,
         currency,
         payment_method: activeMethodDetail.id,
@@ -464,7 +536,7 @@ export const PurchaseView: React.FC<PurchaseViewProps> = ({
                 src={EVENT_LOGO_URL}
                 alt="MOSLY"
                 onError={() => setLogoImgFailed(true)}
-                className="h-14 sm:h-20 w-auto object-contain mix-blend-screen drop-shadow-[0_0_25px_rgba(245,158,11,0.35)]"
+                className="h-14 sm:h-20 w-auto object-contain drop-shadow-[0_0_24px_rgba(245,158,11,0.35)]"
               />
             ) : (
               <span className="font-display text-4xl sm:text-6xl font-black tracking-[0.25em] text-transparent bg-clip-text bg-gradient-to-r from-amber-400 via-yellow-200 to-amber-500">
@@ -473,23 +545,8 @@ export const PurchaseView: React.FC<PurchaseViewProps> = ({
             )}
           </div>
 
-          {/* Main Headline */}
-          <h1 className="max-w-4xl font-display text-3xl sm:text-5xl lg:text-6xl font-black tracking-tight text-zinc-50 leading-[1.15] [text-wrap:balance]">
-            Vive el Sonido. Siente el Club.{' '}
-            <span className="text-transparent bg-clip-text bg-gradient-to-r from-amber-400 via-yellow-300 to-amber-500">
-              Asegura tu Noche.
-            </span>
-          </h1>
-
-          {/* Subtitle / Persuasive Propaganda */}
-          <p className="mt-5 max-w-2xl text-sm sm:text-lg text-zinc-300 leading-relaxed font-normal">
-            La pista más vibrante de la ciudad con acústica de alta definición, show láser 360°,
-            coctelería de autor y sectores VIP diseñados para los más exigentes. Adquiere tu pase
-            digital directo en taquilla y accede sin filas.
-          </p>
-
           {/* Event Coordinate Pills */}
-          <div className="mt-7 flex flex-wrap items-center justify-center gap-3 text-xs sm:text-sm text-zinc-200">
+          <div className="mt-6 flex flex-wrap items-center justify-center gap-3 text-xs sm:text-sm text-zinc-200">
             <span className="rounded-lg border border-white/10 bg-[#111114]/80 px-3.5 py-1.5 backdrop-blur-sm">
               🗓️ <strong>Sábado 21 Noviembre</strong>
             </span>
@@ -509,7 +566,9 @@ export const PurchaseView: React.FC<PurchaseViewProps> = ({
             <button
               type="button"
               onClick={() => scrollToSection('entradas')}
-              className="w-full sm:w-auto inline-flex items-center justify-center gap-2.5 rounded-xl bg-gradient-to-r from-amber-500 via-amber-400 to-yellow-500 px-8 py-4 text-sm font-bold text-zinc-950 shadow-[0_0_30px_rgba(245,158,11,0.35)] transition-all duration-200 hover:scale-[1.03] active:scale-[0.98] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-amber-400"
+              onPointerMove={(e) => handleMagneticMove(e, 3.5)}
+              onPointerLeave={handleMagneticLeave}
+              className="mosly-cta-btn w-full sm:w-auto inline-flex items-center justify-center gap-2.5 rounded-xl bg-gradient-to-r from-amber-500 via-amber-400 to-yellow-500 px-8 py-4 text-sm font-bold text-zinc-950 shadow-[0_0_30px_rgba(245,158,11,0.35)] hover:shadow-[0_0_38px_rgba(245,158,11,0.5)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-amber-400"
             >
               <Ticket className="h-4 w-4" />
               <span>Comprar Entradas / Reservar Ahora</span>
@@ -519,54 +578,11 @@ export const PurchaseView: React.FC<PurchaseViewProps> = ({
             <button
               type="button"
               onClick={() => scrollToSection('pasarela')}
-              className="w-full sm:w-auto inline-flex items-center justify-center gap-2 rounded-xl border border-white/20 bg-white/5 px-6 py-4 text-sm font-semibold text-zinc-200 backdrop-blur-sm transition-all duration-200 hover:bg-white/10 hover:border-white/30"
+              className="mosly-secondary-btn w-full sm:w-auto inline-flex items-center justify-center gap-2 rounded-xl border border-white/20 bg-white/5 px-6 py-4 text-sm font-semibold text-zinc-200 backdrop-blur-sm hover:bg-white/10"
             >
               <CreditCard className="h-4 w-4 text-amber-400" />
               <span>Ver Cuentas de Pago</span>
             </button>
-          </div>
-
-          {/* 4 Feature Pillars (VIP Experience Badges) */}
-          <div className="mt-14 grid grid-cols-2 lg:grid-cols-4 gap-3 sm:gap-4 w-full text-left">
-            <div className="rounded-xl border border-white/10 bg-[#111114]/85 p-4 backdrop-blur-sm">
-              <Volume2 className="h-5 w-5 text-amber-400 mb-2" />
-              <div className="text-xs font-bold text-zinc-100 uppercase tracking-wider">
-                Audio Line Array
-              </div>
-              <p className="mt-1 text-[11px] text-zinc-400 leading-snug">
-                Potencia y nitidez acústica calibrada en todo el recinto.
-              </p>
-            </div>
-
-            <div className="rounded-xl border border-white/10 bg-[#111114]/85 p-4 backdrop-blur-sm">
-              <Flame className="h-5 w-5 text-amber-400 mb-2" />
-              <div className="text-xs font-bold text-zinc-100 uppercase tracking-wider">
-                Show Láser & Visuales
-              </div>
-              <p className="mt-1 text-[11px] text-zinc-400 leading-snug">
-                Pantallas LED, efectos criogénicos e iluminación inmersiva.
-              </p>
-            </div>
-
-            <div className="rounded-xl border border-white/10 bg-[#111114]/85 p-4 backdrop-blur-sm">
-              <Sparkles className="h-5 w-5 text-amber-400 mb-2" />
-              <div className="text-xs font-bold text-zinc-100 uppercase tracking-wider">
-                Coctelería & Barras VIP
-              </div>
-              <p className="mt-1 text-[11px] text-zinc-400 leading-snug">
-                Atención dedicada a la mesa y licores premium de importación.
-              </p>
-            </div>
-
-            <div className="rounded-xl border border-white/10 bg-[#111114]/85 p-4 backdrop-blur-sm">
-              <ShieldCheck className="h-5 w-5 text-amber-400 mb-2" />
-              <div className="text-xs font-bold text-zinc-100 uppercase tracking-wider">
-                Acceso Digital Seguro
-              </div>
-              <p className="mt-1 text-[11px] text-zinc-400 leading-snug">
-                Pase nominal firmado con código QR de uso único.
-              </p>
-            </div>
           </div>
         </div>
       </section>
@@ -578,62 +594,34 @@ export const PurchaseView: React.FC<PurchaseViewProps> = ({
         <div id="zonas" className="sr-only" aria-hidden="true" />
         <div className="mx-auto max-w-7xl px-4 sm:px-6 lg:px-8">
           {/* Section Header */}
-          <div className="flex flex-col md:flex-row md:items-end md:justify-between gap-4 border-b border-white/10 pb-6">
-            <div>
-              <div className="inline-flex items-center gap-2 text-xs font-semibold text-amber-400 uppercase tracking-widest mb-1.5">
-                <span className="flex h-5 w-5 items-center justify-center rounded-full bg-amber-500 text-zinc-950 text-[11px] font-bold">
-                  1
-                </span>
-                <span>Paso 1 · Zonas y Entradas</span>
-              </div>
-              <h2 className="font-display text-2xl sm:text-4xl font-bold text-zinc-50 tracking-tight">
-                Elige tu Sector & Nivel de Experiencia
-              </h2>
-              <p className="mt-1.5 text-xs sm:text-sm text-zinc-400 max-w-2xl">
-                Selecciona la zona que mejor se adapte a tu noche. Cada entrada incluye un código QR nominal único para ingreso en puerta.
-              </p>
+          <div className="border-b border-white/10 pb-6">
+            <div className="inline-flex items-center gap-2 text-xs font-semibold text-amber-400 uppercase tracking-widest mb-1.5">
+              <span className="flex h-5 w-5 items-center justify-center rounded-full bg-amber-500 text-zinc-950 text-[11px] font-bold">
+                1
+              </span>
+              <span>Paso 1 · Zonas y Entradas</span>
             </div>
-
-            {/* Quantity Selector Inline */}
-            <div className="flex items-center gap-3 bg-[#111114] border border-white/15 rounded-xl px-4 py-2 self-start md:self-auto">
-              <span className="text-xs font-medium text-zinc-300">Cantidad de pases:</span>
-              <div className="flex items-center gap-2">
-                <button
-                  type="button"
-                  aria-label="Disminuir cantidad"
-                  disabled={ticketQuantity <= 1}
-                  onClick={() => setTicketQuantity((prev) => Math.max(1, prev - 1))}
-                  className="flex h-7 w-7 items-center justify-center rounded-md border border-white/15 bg-zinc-900 text-zinc-200 hover:bg-zinc-800 disabled:opacity-40 transition-colors"
-                >
-                  <Minus className="h-3.5 w-3.5" />
-                </button>
-                <span className="font-mono text-sm font-bold text-amber-400 w-5 text-center">
-                  {ticketQuantity}
-                </span>
-                <button
-                  type="button"
-                  aria-label="Aumentar cantidad"
-                  disabled={ticketQuantity >= 10}
-                  onClick={() => setTicketQuantity((prev) => Math.min(10, prev + 1))}
-                  className="flex h-7 w-7 items-center justify-center rounded-md border border-white/15 bg-zinc-900 text-zinc-200 hover:bg-zinc-800 disabled:opacity-40 transition-colors"
-                >
-                  <Plus className="h-3.5 w-3.5" />
-                </button>
-              </div>
-            </div>
+            <h2 className="font-display text-2xl sm:text-4xl font-bold text-zinc-50 tracking-tight">
+              Elige tu Sector & Nivel de Experiencia
+            </h2>
+            <p className="mt-1.5 text-xs sm:text-sm text-zinc-400 max-w-2xl">
+              Selecciona la zona que mejor se adapte a tu noche. Cada entrada incluye un código QR nominal único para ingreso en puerta.
+            </p>
           </div>
 
-          {/* 4 Zone Cards Grid */}
-          <div className="mt-10 grid grid-cols-1 gap-6 sm:grid-cols-2 lg:grid-cols-4">
-            {(['general', 'vip', 'box_individual', 'mesa_box_6'] as TicketZone[]).map((zoneKey) => {
+          {/* 5 Zone Cards Grid */}
+          <div className="mt-10 grid grid-cols-1 gap-5 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-5">
+            {(['general', 'zona_bar', 'vip', 'box_individual', 'mesa_box_6'] as TicketZone[]).map((zoneKey) => {
               const info = ZONE_PRICING[zoneKey];
               const isSelected = selectedZone === zoneKey;
               return (
                 <div
                   key={zoneKey}
+                  onPointerMove={handleSpotlightMove}
                   onClick={() => {
                     onSelectZone(zoneKey);
                     setConfirmedOrder(null);
+                    setPendingPayPromptZone(zoneKey);
                   }}
                   role="button"
                   tabIndex={0}
@@ -642,9 +630,10 @@ export const PurchaseView: React.FC<PurchaseViewProps> = ({
                       e.preventDefault();
                       onSelectZone(zoneKey);
                       setConfirmedOrder(null);
+                      setPendingPayPromptZone(zoneKey);
                     }
                   }}
-                  className={`group relative flex flex-col justify-between rounded-2xl border transition-all duration-200 overflow-hidden text-left cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-amber-500 ${
+                  className={`mosly-spotlight-card group relative flex flex-col justify-between rounded-2xl border transition-all duration-200 overflow-hidden text-left cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-amber-500 ${
                     isSelected
                       ? 'border-amber-500 bg-[#15151a] shadow-[0_0_30px_rgba(245,158,11,0.22)] scale-[1.01]'
                       : 'border-white/10 bg-[#111114] hover:border-white/25 hover:-translate-y-1'
@@ -652,7 +641,7 @@ export const PurchaseView: React.FC<PurchaseViewProps> = ({
                 >
                   {/* Top Image Preview */}
                   <div>
-                    <div className="relative aspect-[16/10] w-full overflow-hidden bg-zinc-900">
+                    <div className="relative aspect-[1024/764] w-full overflow-hidden bg-[#09090B]">
                       {!zoneImgFailed[zoneKey] ? (
                         <img
                           src={ZONE_IMAGES[zoneKey]}
@@ -661,7 +650,7 @@ export const PurchaseView: React.FC<PurchaseViewProps> = ({
                           onError={() =>
                             setZoneImgFailed((prev) => ({ ...prev, [zoneKey]: true }))
                           }
-                          className="h-full w-full object-cover transition-transform duration-500 group-hover:scale-105"
+                          className="h-full w-full object-contain transition-transform duration-500 group-hover:scale-105"
                         />
                       ) : (
                         <div className="flex h-full w-full items-center justify-center bg-zinc-900 text-zinc-600">
@@ -680,21 +669,21 @@ export const PurchaseView: React.FC<PurchaseViewProps> = ({
                     </div>
 
                     {/* Zone Info & Pricing */}
-                    <div className="p-5">
+                    <div className="p-4 xl:p-4">
                       <div className="flex items-center justify-between gap-2">
                         <span className="inline-flex items-center gap-1.5 text-[11px] font-semibold text-zinc-400">
                           <Users className="h-3.5 w-3.5 text-amber-500" />
                           <span>{info.capacityNote}</span>
                         </span>
                         <div className="text-right">
-                          <span className="font-mono text-2xl font-bold tabular-nums text-amber-400">
+                          <span className="font-mono text-xl xl:text-2xl font-bold tabular-nums text-amber-400">
                             ${info.price}
                           </span>
                           <span className="text-[10px] text-zinc-500 ml-1">USD</span>
                         </div>
                       </div>
 
-                      <h3 className="mt-1 font-display text-lg font-bold text-zinc-50">
+                      <h3 className="mt-1.5 font-display text-base xl:text-lg font-bold text-zinc-50 leading-snug">
                         {info.label}
                       </h3>
                       <p className="mt-1 text-xs text-zinc-400 leading-relaxed">
@@ -738,7 +727,10 @@ export const PurchaseView: React.FC<PurchaseViewProps> = ({
           </div>
 
           {/* Section Footer: Selection Confirmation Bar */}
-          <div className="mt-10 rounded-2xl border border-amber-500/30 bg-gradient-to-r from-amber-500/10 via-[#111114] to-amber-500/10 p-5 sm:p-6 flex flex-col sm:flex-row items-center justify-between gap-4">
+          <div
+            onPointerMove={handleSpotlightMove}
+            className="mosly-spotlight-card overflow-hidden mt-10 rounded-2xl border border-amber-500/30 bg-gradient-to-r from-amber-500/10 via-[#111114] to-amber-500/10 p-5 sm:p-6 flex flex-col sm:flex-row items-center justify-between gap-4"
+          >
             <div>
               <div className="text-xs text-zinc-400 uppercase tracking-wider">
                 Resumen de selección actual:
@@ -746,12 +738,10 @@ export const PurchaseView: React.FC<PurchaseViewProps> = ({
               <div className="mt-1 text-base sm:text-lg font-bold text-zinc-100 flex flex-wrap items-center gap-2">
                 <span className="text-amber-400">{activeZoneMeta.label}</span>
                 <span className="text-zinc-500">·</span>
-                <span>
-                  {ticketQuantity} {ticketQuantity === 1 ? 'entrada' : 'entradas'}
-                </span>
+                <span>{activeZoneMeta.capacityNote}</span>
                 <span className="text-zinc-500">·</span>
-                <span className="font-mono text-xl font-bold text-amber-400">
-                  Total: ${totalCalculated} USD
+                <span className="font-mono text-xl font-bold text-amber-400 tabular-nums">
+                  ${totalCalculated} USD
                 </span>
               </div>
             </div>
@@ -759,7 +749,9 @@ export const PurchaseView: React.FC<PurchaseViewProps> = ({
             <button
               type="button"
               onClick={() => scrollToSection('pasarela')}
-              className="w-full sm:w-auto inline-flex items-center justify-center gap-2 rounded-xl bg-amber-500 px-6 py-3 text-xs sm:text-sm font-bold text-zinc-950 hover:bg-amber-400 transition-colors shadow-md shadow-amber-500/20"
+              onPointerMove={(e) => handleMagneticMove(e, 3)}
+              onPointerLeave={handleMagneticLeave}
+              className="mosly-cta-btn w-full sm:w-auto inline-flex items-center justify-center gap-2 rounded-xl bg-amber-500 px-6 py-3 text-xs sm:text-sm font-bold text-zinc-950 hover:bg-amber-400 shadow-md shadow-amber-500/20 hover:shadow-[0_0_24px_rgba(245,158,11,0.4)]"
             >
               <span>Continuar a Métodos de Pago</span>
               <ArrowDown className="h-4 w-4" />
@@ -794,7 +786,10 @@ export const PurchaseView: React.FC<PurchaseViewProps> = ({
             {/* Left 7 cols: Currency & Methods selector */}
             <div className="lg:col-span-7 space-y-6">
               {/* Currency Toggle */}
-              <div className="rounded-2xl border border-white/10 bg-[#111114] p-5">
+              <div
+                onPointerMove={handleSpotlightMove}
+                className="mosly-spotlight-card overflow-hidden rounded-2xl border border-white/10 bg-[#111114] p-5"
+              >
                 <span className="block text-xs font-semibold text-zinc-300 uppercase tracking-wider mb-3">
                   Selecciona la moneda de pago:
                 </span>
@@ -802,10 +797,10 @@ export const PurchaseView: React.FC<PurchaseViewProps> = ({
                   <button
                     type="button"
                     onClick={() => handleCurrencyChange('USD')}
-                    className={`flex items-center justify-center gap-2 rounded-xl py-3.5 px-4 text-xs sm:text-sm font-bold transition-all ${
+                    className={`mosly-secondary-btn flex items-center justify-center gap-2 rounded-xl py-3.5 px-4 text-xs sm:text-sm font-bold ${
                       currency === 'USD'
                         ? 'bg-amber-500 text-zinc-950 shadow-lg shadow-amber-500/25 scale-[1.01]'
-                        : 'border border-white/10 bg-[#09090B] text-zinc-400 hover:text-zinc-100 hover:border-white/25'
+                        : 'border border-white/10 bg-[#09090B] text-zinc-400 hover:text-zinc-100'
                     }`}
                   >
                     <span>Dólares (USD $)</span>
@@ -813,10 +808,10 @@ export const PurchaseView: React.FC<PurchaseViewProps> = ({
                   <button
                     type="button"
                     onClick={() => handleCurrencyChange('BS')}
-                    className={`flex items-center justify-center gap-2 rounded-xl py-3.5 px-4 text-xs sm:text-sm font-bold transition-all ${
+                    className={`mosly-secondary-btn flex items-center justify-center gap-2 rounded-xl py-3.5 px-4 text-xs sm:text-sm font-bold ${
                       currency === 'BS'
                         ? 'bg-amber-500 text-zinc-950 shadow-lg shadow-amber-500/25 scale-[1.01]'
-                        : 'border border-white/10 bg-[#09090B] text-zinc-400 hover:text-zinc-100 hover:border-white/25'
+                        : 'border border-white/10 bg-[#09090B] text-zinc-400 hover:text-zinc-100'
                     }`}
                   >
                     <span>Bolívares (VES / Bs)</span>
@@ -825,7 +820,10 @@ export const PurchaseView: React.FC<PurchaseViewProps> = ({
               </div>
 
               {/* Methods Tabs */}
-              <div className="rounded-2xl border border-white/10 bg-[#111114] p-5">
+              <div
+                onPointerMove={handleSpotlightMove}
+                className="mosly-spotlight-card overflow-hidden rounded-2xl border border-white/10 bg-[#111114] p-5"
+              >
                 <span className="block text-xs font-semibold text-zinc-300 uppercase tracking-wider mb-3">
                   Canales disponibles en {currency === 'USD' ? 'Dólares' : 'Bolívares'}:
                 </span>
@@ -844,10 +842,10 @@ export const PurchaseView: React.FC<PurchaseViewProps> = ({
                           setPaymentMethod(method.id);
                           setConfirmedOrder(null);
                         }}
-                        className={`rounded-xl border px-3 py-3 text-xs font-semibold transition-all text-center truncate ${
+                        className={`mosly-secondary-btn rounded-xl border px-3 py-3 text-xs font-semibold text-center truncate ${
                           isMethodActive
                             ? 'border-amber-500 bg-amber-500/15 text-amber-300 shadow-md'
-                            : 'border-white/10 bg-[#09090B] text-zinc-400 hover:border-white/20 hover:text-zinc-200'
+                            : 'border-white/10 bg-[#09090B] text-zinc-400 hover:text-zinc-200'
                         }`}
                       >
                         {method.shortLabel}
@@ -858,7 +856,10 @@ export const PurchaseView: React.FC<PurchaseViewProps> = ({
               </div>
 
               {/* Official Account Details Card */}
-              <div className="rounded-2xl border border-amber-500/30 bg-[#111114] p-6 space-y-4 shadow-xl">
+              <div
+                onPointerMove={handleSpotlightMove}
+                className="mosly-spotlight-card overflow-hidden rounded-2xl border border-amber-500/30 bg-[#111114] p-6 space-y-4 shadow-xl"
+              >
                 <div className="flex flex-wrap items-center justify-between gap-2 border-b border-white/10 pb-3">
                   <div className="flex items-center gap-2">
                     <CreditCard className="h-4 w-4 text-amber-400" />
@@ -867,9 +868,59 @@ export const PurchaseView: React.FC<PurchaseViewProps> = ({
                     </span>
                   </div>
                   <span className="text-xs font-mono font-bold text-amber-400">
-                    {currency === 'BS' ? 'Tasa oficial BCV del día' : `Monto exacto: $${totalCalculated} USD`}
+                    {currency === 'BS'
+                      ? bcvEuroRate
+                        ? `Tasa BCV (EUR): Bs. ${formatBs(bcvEuroRate)}`
+                        : bcvEuroLoading
+                        ? 'Consultando tasa BCV (EUR)...'
+                        : 'Tasa oficial BCV (EUR)'
+                      : `Monto exacto: $${totalCalculated} USD`}
                   </span>
                 </div>
+
+                {currency === 'BS' && (
+                  <div className="rounded-xl border border-emerald-500/30 bg-emerald-500/10 p-4 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3">
+                    <div className="space-y-1">
+                      <div className="text-[11px] uppercase tracking-wider font-semibold text-emerald-300">
+                        Monto a pagar en Bolívares
+                      </div>
+                      <div className="font-mono text-2xl font-bold tabular-nums text-zinc-50">
+                        {totalCalculatedBs !== null ? `Bs. ${formatBs(totalCalculatedBs)}` : 'Calculando...'}
+                      </div>
+                      <div className="text-xs text-zinc-300">
+                        Tasa referencial BCV (EUR):{' '}
+                        <span className="font-mono font-semibold text-amber-300">
+                          {bcvEuroRate ? `Bs. ${formatBs(bcvEuroRate)}` : 'Cargando...'}
+                        </span>
+                        {bcvEuroUpdatedAt && (
+                          <span className="text-zinc-400">
+                            {' '}
+                            · {new Date(bcvEuroUpdatedAt).toLocaleDateString('es-VE')}
+                          </span>
+                        )}
+                      </div>
+                    </div>
+                    {totalCalculatedBs !== null && (
+                      <button
+                        type="button"
+                        onClick={() => handleCopyValue('bs-total', totalCalculatedBs.toFixed(2))}
+                        className="inline-flex items-center justify-center gap-1.5 rounded-lg border border-emerald-400/30 bg-[#09090B] px-3 py-2 text-xs font-semibold text-emerald-300 hover:bg-zinc-900 transition-colors shrink-0"
+                      >
+                        {copiedField === 'bs-total' ? (
+                          <>
+                            <Check className="h-3.5 w-3.5 text-emerald-400" />
+                            <span>Copiado</span>
+                          </>
+                        ) : (
+                          <>
+                            <Copy className="h-3.5 w-3.5" />
+                            <span>Copiar monto Bs</span>
+                          </>
+                        )}
+                      </button>
+                    )}
+                  </div>
+                )}
 
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
                   {activeMethodDetail.fields.map((field) => {
@@ -878,7 +929,9 @@ export const PurchaseView: React.FC<PurchaseViewProps> = ({
                     return (
                       <div
                         key={field.label}
-                        className="rounded-xl border border-white/10 bg-[#09090B] p-3.5 space-y-1.5"
+                        onPointerMove={handleSpotlightMove}
+                        className="mosly-spotlight-card overflow-hidden rounded-xl border border-white/10 bg-[#09090B] p-3.5 space-y-1.5"
+                        style={{ '--spotlight-size': '220px', '--spotlight-border-size': '150px' } as React.CSSProperties}
                       >
                         <div className="text-[11px] uppercase tracking-wider text-zinc-500 font-semibold">
                           {field.label}
@@ -923,7 +976,10 @@ export const PurchaseView: React.FC<PurchaseViewProps> = ({
 
             {/* Right 5 cols: Order Snapshot & Continue Action */}
             <div className="lg:col-span-5 space-y-6">
-              <div className="rounded-2xl border border-white/10 bg-[#111114] p-6 space-y-5">
+              <div
+                onPointerMove={handleSpotlightMove}
+                className="mosly-spotlight-card overflow-hidden rounded-2xl border border-white/10 bg-[#111114] p-6 space-y-5"
+              >
                 <h3 className="font-display text-lg font-bold text-zinc-50 border-b border-white/10 pb-3">
                   Resumen de tu Compra
                 </h3>
@@ -935,15 +991,7 @@ export const PurchaseView: React.FC<PurchaseViewProps> = ({
                   </div>
                   <div className="flex items-center justify-between">
                     <dt className="text-zinc-400">Capacidad total</dt>
-                    <dd className="font-semibold text-zinc-100">
-                      {activeZoneMeta.peopleCount * ticketQuantity === 1
-                        ? '1 persona'
-                        : `${activeZoneMeta.peopleCount * ticketQuantity} personas`}
-                    </dd>
-                  </div>
-                  <div className="flex items-center justify-between">
-                    <dt className="text-zinc-400">Cantidad de entradas</dt>
-                    <dd className="font-semibold text-zinc-100">{ticketQuantity}</dd>
+                    <dd className="font-semibold text-zinc-100">{activeZoneMeta.capacityNote}</dd>
                   </div>
                   <div className="flex items-center justify-between">
                     <dt className="text-zinc-400">Método elegido</dt>
@@ -951,10 +999,27 @@ export const PurchaseView: React.FC<PurchaseViewProps> = ({
                       {activeMethodDetail.label} ({currency})
                     </dd>
                   </div>
-                  <div className="border-t border-white/10 pt-3 flex items-center justify-between">
-                    <dt className="font-bold text-zinc-200">Total a transferir</dt>
-                    <dd className="font-mono text-2xl font-bold tabular-nums text-amber-400">
-                      ${totalCalculated} USD
+                  {currency === 'BS' && bcvEuroRate && (
+                    <div className="flex items-center justify-between">
+                      <dt className="text-zinc-400">Tasa BCV (EUR)</dt>
+                      <dd className="font-mono font-semibold text-emerald-400 tabular-nums">
+                        Bs. {formatBs(bcvEuroRate)}
+                      </dd>
+                    </div>
+                  )}
+                  <div className="border-t border-white/10 pt-3 flex items-start justify-between gap-3">
+                    <dt className="font-bold text-zinc-200 pt-1">Total a transferir</dt>
+                    <dd className="text-right">
+                      <div className="font-mono text-2xl font-bold tabular-nums text-amber-400">
+                        {currency === 'BS' && totalCalculatedBs !== null
+                          ? `Bs. ${formatBs(totalCalculatedBs)}`
+                          : `$${totalCalculated} USD`}
+                      </div>
+                      {currency === 'BS' && (
+                        <div className="mt-0.5 text-[11px] text-zinc-400 font-mono">
+                          Ref. ${totalCalculated} USD · Tasa BCV Euro
+                        </div>
+                      )}
                     </dd>
                   </div>
                 </dl>
@@ -963,7 +1028,9 @@ export const PurchaseView: React.FC<PurchaseViewProps> = ({
                   <button
                     type="button"
                     onClick={() => scrollToSection('confirmar-pago')}
-                    className="w-full inline-flex items-center justify-center gap-2 rounded-xl bg-amber-500 py-3.5 px-4 text-sm font-bold text-zinc-950 hover:bg-amber-400 transition-colors shadow-lg shadow-amber-500/20"
+                    onPointerMove={(e) => handleMagneticMove(e, 3)}
+                    onPointerLeave={handleMagneticLeave}
+                    className="mosly-cta-btn w-full inline-flex items-center justify-center gap-2 rounded-xl bg-amber-500 py-3.5 px-4 text-sm font-bold text-zinc-950 hover:bg-amber-400 shadow-lg shadow-amber-500/20 hover:shadow-[0_0_24px_rgba(245,158,11,0.4)]"
                   >
                     <span>Ya realicé el pago — Reportar Comprobante</span>
                     <ArrowDown className="h-4 w-4" />
@@ -1005,7 +1072,11 @@ export const PurchaseView: React.FC<PurchaseViewProps> = ({
           </div>
 
           {/* Form / Success Container */}
-          <div className="rounded-3xl border border-white/15 bg-[#111114] p-6 sm:p-10 shadow-2xl">
+          <div
+            onPointerMove={handleSpotlightMove}
+            className="mosly-spotlight-card overflow-hidden rounded-3xl border border-white/15 bg-[#111114] p-6 sm:p-10 shadow-2xl"
+            style={{ '--spotlight-size': '560px', '--spotlight-surface-alpha': '0.045', '--spotlight-border-size': '340px' } as React.CSSProperties}
+          >
             {confirmedOrder ? (
               <div className="space-y-6 text-center max-w-lg mx-auto py-4">
                 <div className="mx-auto flex h-16 w-16 items-center justify-center rounded-full bg-emerald-500/10 border border-emerald-500/30 text-emerald-400">
@@ -1047,8 +1118,10 @@ export const PurchaseView: React.FC<PurchaseViewProps> = ({
                   </div>
                   <div className="flex items-center justify-between">
                     <dt className="text-zinc-400">Monto total</dt>
-                    <dd className="font-mono font-bold text-amber-400">
-                      ${confirmedOrder.amount} {confirmedOrder.currency}
+                    <dd className="font-mono font-bold text-amber-400 text-right">
+                      {confirmedOrder.currency === 'BS' && bcvEuroRate
+                        ? `Bs. ${formatBs(confirmedOrder.amount * bcvEuroRate)} (Ref. $${confirmedOrder.amount} USD)`
+                        : `$${confirmedOrder.amount} ${confirmedOrder.currency}`}
                     </dd>
                   </div>
                   <div className="flex items-center justify-between pt-2 border-t border-white/10">
@@ -1083,7 +1156,7 @@ export const PurchaseView: React.FC<PurchaseViewProps> = ({
                 <div className="rounded-xl border border-amber-500/25 bg-[#09090B] p-4 flex flex-wrap items-center justify-between gap-3 text-xs">
                   <div>
                     <span className="text-zinc-400">Orden para:</span>{' '}
-                    <strong className="text-amber-400">{activeZoneMeta.label}</strong> ({ticketQuantity} {ticketQuantity === 1 ? 'pase' : 'pases'})
+                    <strong className="text-amber-400">{activeZoneMeta.label}</strong> ({activeZoneMeta.capacityNote})
                   </div>
                   <div>
                     <span className="text-zinc-400">Canal:</span>{' '}
@@ -1091,7 +1164,11 @@ export const PurchaseView: React.FC<PurchaseViewProps> = ({
                   </div>
                   <div>
                     <span className="text-zinc-400">Monto:</span>{' '}
-                    <strong className="font-mono text-sm text-amber-400 font-bold">${totalCalculated} USD</strong>
+                    <strong className="font-mono text-sm text-amber-400 font-bold">
+                      {currency === 'BS' && totalCalculatedBs !== null
+                        ? `Bs. ${formatBs(totalCalculatedBs)} (Ref. $${totalCalculated})`
+                        : `$${totalCalculated} USD`}
+                    </strong>
                   </div>
                 </div>
 
@@ -1226,7 +1303,7 @@ export const PurchaseView: React.FC<PurchaseViewProps> = ({
                     value={paymentRef}
                     onChange={(e) => { setPaymentRef(e.target.value); setFieldErrors((p) => ({ ...p, referencia: '' })); }}
                     placeholder="Ej. 00894512 o Transaction ID"
-                    className={`w-full rounded-xl border ${fieldErrors.referencia ? 'border-red-500/60 bg-red-500/5' : 'border-white/15 bg-[#09090B]'} px-3.5 py-3 text-xs sm:text-sm text-zinc-100 placeholder:text-zinc-600 focus:border-amber-500 focus:outline-none focus:ring-1 focus:ring-amber-500`}
+                    className={`w-full rounded-xl border ${fieldErrors.referencia ? 'border-red-500/60 bg-red-500/5' : 'border-white/15 bg-[#09090B]'} px-3.5 py-3 text-xs sm:text-sm text-zinc-100 placeholder:text-zinc-600 focus:border-amber-500 focus:outline-none focus:ringñado -1 focus:ring-amber-500`}
                   />
                   {fieldErrors.referencia && (
                     <p className="mt-1 text-[11px] font-medium text-red-400">{fieldErrors.referencia}</p>
@@ -1381,7 +1458,9 @@ export const PurchaseView: React.FC<PurchaseViewProps> = ({
                     type="submit"
                     disabled={isSubmitting || isProcessingImage || !acceptedAgeTerms}
                     title={!acceptedAgeTerms ? 'Debes declarar ser mayor de 18 años y aceptar la verificación en puerta para continuar.' : undefined}
-                    className="inline-flex w-full items-center justify-center gap-2.5 rounded-xl bg-gradient-to-r from-amber-500 via-amber-400 to-yellow-500 px-6 py-4 text-sm font-bold text-zinc-950 shadow-xl shadow-amber-500/25 transition-all duration-200 hover:scale-[1.01] active:scale-[0.99] disabled:cursor-not-allowed disabled:opacity-50"
+                    onPointerMove={(e) => handleMagneticMove(e, 2.5)}
+                    onPointerLeave={handleMagneticLeave}
+                    className="mosly-cta-btn inline-flex w-full items-center justify-center gap-2.5 rounded-xl bg-gradient-to-r from-amber-500 via-amber-400 to-yellow-500 px-6 py-4 text-sm font-bold text-zinc-950 shadow-xl shadow-amber-500/25 hover:shadow-[0_0_30px_rgba(245,158,11,0.45)] disabled:opacity-50 disabled:shadow-none"
                   >
                     {isSubmitting ? (
                       <>
@@ -1392,7 +1471,9 @@ export const PurchaseView: React.FC<PurchaseViewProps> = ({
                       <>
                         <Upload className="h-4 w-4" />
                         <span>
-                          Confirmar Compra (${totalCalculated} · {currency})
+                          {currency === 'BS' && totalCalculatedBs !== null
+                            ? `Confirmar Compra (Bs. ${formatBs(totalCalculatedBs)} · BCV EUR)`
+                            : `Confirmar Compra ($${totalCalculated} · ${currency})`}
                         </span>
                         <ArrowRight className="h-4 w-4 ml-1" />
                       </>
@@ -1409,6 +1490,94 @@ export const PurchaseView: React.FC<PurchaseViewProps> = ({
           </div>
         </div>
       </section>
+
+      {/* Modal de confirmación rápida al seleccionar una entrada */}
+      {pendingPayPromptZone && (
+        <div
+          role="dialog"
+          aria-modal="true"
+          aria-labelledby="pay-prompt-title"
+          className="fixed inset-0 z-50 flex items-center justify-center bg-black/75 backdrop-blur-sm p-4"
+          onClick={() => setPendingPayPromptZone(null)}
+        >
+          <div
+            onClick={(e) => e.stopPropagation()}
+            onPointerMove={handleSpotlightMove}
+            className="mosly-spotlight-card relative w-full max-w-md overflow-hidden rounded-2xl border border-amber-500/40 bg-[#111114] shadow-[0_0_50px_rgba(245,158,11,0.2)]"
+          >
+            <button
+              type="button"
+              aria-label="Cerrar"
+              onClick={() => setPendingPayPromptZone(null)}
+              className="absolute top-3 right-3 z-30 flex h-8 w-8 items-center justify-center rounded-full border border-white/15 bg-black/60 text-zinc-300 hover:bg-zinc-800 hover:text-zinc-50 transition-colors"
+            >
+              <X className="h-4 w-4" />
+            </button>
+
+            <div className="aspect-[1024/764] w-full overflow-hidden bg-[#09090B] relative">
+              <img
+                src={ZONE_IMAGES[pendingPayPromptZone]}
+                alt={ZONE_PRICING[pendingPayPromptZone].label}
+                className="h-full w-full object-contain"
+              />
+              <div
+                aria-hidden="true"
+                className="pointer-events-none absolute inset-x-0 bottom-0 h-10 bg-gradient-to-t from-[#111114]/80 to-transparent"
+              />
+            </div>
+
+            <div className="p-6 space-y-4">
+              <div>
+                <span className="inline-flex items-center gap-1.5 rounded-full border border-amber-500/30 bg-amber-500/10 px-3 py-1 text-[11px] font-semibold uppercase tracking-wider text-amber-400">
+                  <Ticket className="h-3 w-3" />
+                  <span>Entrada seleccionada</span>
+                </span>
+                <h3
+                  id="pay-prompt-title"
+                  className="mt-2.5 font-display text-xl font-bold text-zinc-50"
+                >
+                  ¿Deseas ir a pagar {ZONE_PRICING[pendingPayPromptZone].label}?
+                </h3>
+                <p className="mt-1 text-xs text-zinc-400">
+                  {ZONE_PRICING[pendingPayPromptZone].subtitle} ({ZONE_PRICING[pendingPayPromptZone].capacityNote})
+                </p>
+              </div>
+
+              <div className="rounded-xl border border-white/10 bg-[#09090B] p-3.5 flex items-center justify-between gap-3">
+                <div className="text-xs font-medium text-zinc-400">
+                  Valor de entrada
+                </div>
+                <div className="font-mono text-xl font-bold text-amber-400 tabular-nums">
+                  ${ZONE_PRICING[pendingPayPromptZone].price} USD
+                </div>
+              </div>
+
+              <div className="flex flex-col sm:flex-row gap-2.5 pt-1">
+                <button
+                  type="button"
+                  onClick={() => {
+                    setPendingPayPromptZone(null);
+                    scrollToSection('pasarela');
+                  }}
+                  onPointerMove={(e) => handleMagneticMove(e, 2.5)}
+                  onPointerLeave={handleMagneticLeave}
+                  className="mosly-cta-btn flex-1 inline-flex items-center justify-center gap-2 rounded-xl bg-amber-500 px-5 py-3 text-xs sm:text-sm font-bold text-zinc-950 hover:bg-amber-400 shadow-lg shadow-amber-500/20"
+                >
+                  <span>Sí, ir a pagar</span>
+                  <ArrowRight className="h-4 w-4" />
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setPendingPayPromptZone(null)}
+                  className="mosly-secondary-btn rounded-xl border border-white/15 bg-zinc-900 px-4 py-3 text-xs sm:text-sm font-semibold text-zinc-300 hover:text-zinc-100"
+                >
+                  Seguir viendo
+                </button>
+              </div>
+            </div>
+          </div>
+        </div>
+      )}
     </main>
   );
 };

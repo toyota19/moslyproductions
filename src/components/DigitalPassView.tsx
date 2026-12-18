@@ -57,7 +57,7 @@ export const DigitalPassView: React.FC<DigitalPassViewProps> = ({ token, onBackT
           <img
             src={EVENT_LOGO_URL}
             alt="MOSLY"
-            className="h-6 w-auto object-contain mix-blend-screen"
+            className="h-6 w-auto object-contain"
           />
           <span className="text-xs font-medium text-zinc-400">Pase Digital</span>
         </div>

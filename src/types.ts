@@ -1,4 +1,6 @@
-export type TicketZone = 'general' | 'vip' | 'box_individual' | 'mesa_box_6';
+import moslyLogo from './assets/images/mosly-logo.webp';
+
+export type TicketZone = 'general' | 'zona_bar' | 'vip' | 'box_individual' | 'mesa_box_6';
 
 export type PaymentCurrency = 'USD' | 'BS';
 
@@ -13,8 +15,7 @@ export type TicketStatus = 'pending' | 'approved' | 'rejected' | 'used';
 
 export type EmailStatus = 'not_sent' | 'sent' | 'pending_retry';
 
-export const EVENT_LOGO_URL =
-  '/assets/aistudio/WhatsApp_Image_2026-11-17_at_11.11.07_PM_8f6673e0.jpeg';
+export const EVENT_LOGO_URL = moslyLogo;
 
 export interface TicketRecord {
   id: string;
@@ -93,6 +94,7 @@ export interface ScannerRecentResponse {
     peopleEnteredCount: number;
     vipUsedCount: number;
     generalUsedCount: number;
+    zonaBarUsedCount: number;
     boxIndividualUsedCount: number;
     mesaBoxUsedCount: number;
   };
@@ -118,7 +120,7 @@ export const ZONE_PRICING: Record<
   }
 > = {
   general: {
-    label: 'General',
+    label: 'General · Purgatory',
     shortLabel: 'General',
     subtitle: 'Acceso completo a Pista Principal',
     price: 20,
@@ -129,8 +131,20 @@ export const ZONE_PRICING: Record<
       'Ingreso válido durante toda la noche',
     ],
   },
+  zona_bar: {
+    label: 'Zona Bar · Shadow Kisses',
+    shortLabel: 'Zona Bar',
+    subtitle: 'Acceso directo a barra principal y área social',
+    price: 25,
+    peopleCount: 1,
+    capacityNote: '1 persona',
+    perks: [
+      'Acceso preferencial en barra de coctelería',
+      'Ingreso válido durante toda la noche',
+    ],
+  },
   vip: {
-    label: 'VIP',
+    label: 'VIP · Sinners',
     shortLabel: 'VIP',
     subtitle: 'Zona VIP con vista elevada y barra preferencial',
     price: 30,
@@ -142,19 +156,19 @@ export const ZONE_PRICING: Record<
     ],
   },
   box_individual: {
-    label: 'Box Individual',
-    shortLabel: 'Box Individual',
+    label: 'Box Standing · Dark Heaven',
+    shortLabel: 'Box Standing',
     subtitle: 'Acceso individual a sector privado Box',
     price: 60,
     peopleCount: 1,
     capacityNote: '1 persona',
     perks: [
-      'Brazalete de ingreso directo al área Box',
+      'Brazalete de ingreso directo al área Box Standing',
       'Servicio de atención en barra privada',
     ],
   },
   mesa_box_6: {
-    label: 'Mesa Box (6 personas)',
+    label: "Mesa Box x6 · Lucifer's Box",
     shortLabel: 'Mesa Box x6',
     subtitle: 'Mesa privada reservada para grupo de 6',
     price: 450,
