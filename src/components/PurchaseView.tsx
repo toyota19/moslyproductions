@@ -207,11 +207,56 @@ export const PurchaseView: React.FC<PurchaseViewProps> = ({
     return () => window.removeEventListener('keydown', handleEsc);
   }, [pendingPayPromptZone]);
 
+  const fetchJsonWithTimeout = async (url: string, timeoutMs = 6000) => {
+    const controller = new AbortController();
+    const timer = window.setTimeout(() => controller.abort(), timeoutMs);
+    try {
+      const res = await fetch(url, {
+        headers: { Accept: 'application/json' },
+        signal: controller.signal,
+      });
+      if (!res.ok) return null;
+      return await res.json();
+    } catch {
+      return null;
+    } finally {
+      window.clearTimeout(timer);
+    }
+  };
+
+  const fetchBcvEuroFallback = async (): Promise<boolean> => {
+    const apiJson = await fetchJsonWithTimeout(apiUrl('/tasa-bcv'), 5000);
+    const apiRate = Number(apiJson?.data?.tasa_exacta ?? apiJson?.data?.tasa ?? 0);
+    if (apiRate > 0) {
+      setBcvEuroRate(apiRate);
+      setBcvEuroUpdatedAt(apiJson?.data?.fecha_actualizacion ?? null);
+      return true;
+    }
+
+    const extJson = await fetchJsonWithTimeout('https://ve.dolarapi.com/v1/euros/oficial', 6000);
+    const extRate = Number(extJson?.promedio ?? 0);
+    if (extRate > 0) {
+      setBcvEuroRate(extRate);
+      setBcvEuroUpdatedAt(extJson?.fechaActualizacion ?? null);
+      return true;
+    }
+
+    return false;
+  };
+
+  const refreshBcvEuroRate = async () => {
+    setBcvEuroLoading(true);
+    try {
+      await fetchBcvEuroFallback();
+    } finally {
+      setBcvEuroLoading(false);
+    }
+  };
+
   useEffect(() => {
     let active = true;
     setBcvEuroLoading(true);
-    fetch(apiUrl('/eventos/activo'), { headers: { Accept: 'application/json' } })
-      .then((res) => (res.ok ? res.json() : null))
+    fetchJsonWithTimeout(apiUrl('/eventos/activo'), 6000)
       .then(async (json) => {
         if (!active) return;
 
@@ -233,40 +278,18 @@ export const PurchaseView: React.FC<PurchaseViewProps> = ({
         if (apiRate > 0) {
           setBcvEuroRate(apiRate);
           setBcvEuroUpdatedAt(json?.data?.tasa_bcv_euro?.fecha_actualizacion ?? null);
-          setBcvEuroLoading(false);
           return;
         }
 
-        // Respaldo directo si la API aún no devolvió la tasa BCV Euro
-        try {
-          const extRes = await fetch('https://ve.dolarapi.com/v1/euros/oficial');
-          const extJson = extRes.ok ? await extRes.json() : null;
-          const extRate = Number(extJson?.promedio ?? 0);
-          if (active && extRate > 0) {
-            setBcvEuroRate(extRate);
-            setBcvEuroUpdatedAt(extJson?.fechaActualizacion ?? null);
-          }
-        } catch {
-          // Sin tasa disponible
-        } finally {
-          if (active) setBcvEuroLoading(false);
-        }
+        await fetchBcvEuroFallback();
       })
       .catch(async () => {
-        // Mantiene IDs por defecto si no hay conexión al cargar catálogo, pero intenta cargar tasa BCV Euro
-        try {
-          const extRes = await fetch('https://ve.dolarapi.com/v1/euros/oficial');
-          const extJson = extRes.ok ? await extRes.json() : null;
-          const extRate = Number(extJson?.promedio ?? 0);
-          if (active && extRate > 0) {
-            setBcvEuroRate(extRate);
-            setBcvEuroUpdatedAt(extJson?.fechaActualizacion ?? null);
-          }
-        } catch {
-          // Ignorar
-        } finally {
-          if (active) setBcvEuroLoading(false);
+        if (active) {
+          await fetchBcvEuroFallback();
         }
+      })
+      .finally(() => {
+        if (active) setBcvEuroLoading(false);
       });
     return () => {
       active = false;
@@ -278,6 +301,9 @@ export const PurchaseView: React.FC<PurchaseViewProps> = ({
     const firstMethod = PAYMENT_METHODS_BY_CURRENCY[nextCurrency][0].id;
     setPaymentMethod(firstMethod);
     setConfirmedOrder(null);
+    if (nextCurrency === 'BS' && !bcvEuroRate && !bcvEuroLoading) {
+      void refreshBcvEuroRate();
+    }
   };
 
   const handleFile = async (file: File | undefined) => {
@@ -885,12 +911,20 @@ export const PurchaseView: React.FC<PurchaseViewProps> = ({
                         Monto a pagar en Bolívares
                       </div>
                       <div className="font-mono text-2xl font-bold tabular-nums text-zinc-50">
-                        {totalCalculatedBs !== null ? `Bs. ${formatBs(totalCalculatedBs)}` : 'Calculando...'}
+                        {totalCalculatedBs !== null
+                          ? `Bs. ${formatBs(totalCalculatedBs)}`
+                          : bcvEuroLoading
+                          ? 'Calculando...'
+                          : `Ref. $${totalCalculated} USD (a tasa BCV EUR)`}
                       </div>
                       <div className="text-xs text-zinc-300">
                         Tasa referencial BCV (EUR):{' '}
                         <span className="font-mono font-semibold text-amber-300">
-                          {bcvEuroRate ? `Bs. ${formatBs(bcvEuroRate)}` : 'Cargando...'}
+                          {bcvEuroRate
+                            ? `Bs. ${formatBs(bcvEuroRate)}`
+                            : bcvEuroLoading
+                            ? 'Cargando...'
+                            : 'No disponible temporalmente'}
                         </span>
                         {bcvEuroUpdatedAt && (
                           <span className="text-zinc-400">
@@ -900,7 +934,7 @@ export const PurchaseView: React.FC<PurchaseViewProps> = ({
                         )}
                       </div>
                     </div>
-                    {totalCalculatedBs !== null && (
+                    {totalCalculatedBs !== null ? (
                       <button
                         type="button"
                         onClick={() => handleCopyValue('bs-total', totalCalculatedBs.toFixed(2))}
@@ -917,6 +951,14 @@ export const PurchaseView: React.FC<PurchaseViewProps> = ({
                             <span>Copiar monto Bs</span>
                           </>
                         )}
+                      </button>
+                    ) : !bcvEuroLoading && (
+                      <button
+                        type="button"
+                        onClick={refreshBcvEuroRate}
+                        className="inline-flex items-center justify-center gap-1.5 rounded-lg border border-amber-400/30 bg-[#09090B] px-3 py-2 text-xs font-semibold text-amber-300 hover:bg-zinc-900 transition-colors shrink-0"
+                      >
+                        <span>Reintentar tasa</span>
                       </button>
                     )}
                   </div>
